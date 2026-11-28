@@ -58,7 +58,7 @@ class TestPartitionIntoIsomorphicLists(TestCase):
         partitions = partition_into_isomorphic_lists(self.subs)
         for part in partitions:
             for sub in part:
-                self.assertTrue(part[0].isomorphic(sub))
+                self.assertTrue(part[0].fast_isomorphic(sub))
 
     def test_empty_input_returns_empty_list(self):
         self.assertEqual(partition_into_isomorphic_lists([]), [])

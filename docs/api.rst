@@ -70,6 +70,12 @@ Construction & utilities
 .. automodule:: finalg.group_construction
    :members:
 
+.. automodule:: finalg.group_catalog
+   :members:
+
+.. automodule:: finalg.sympy_interop
+   :members:
+
 .. automodule:: finalg.about_subalgebras
    :members:
 

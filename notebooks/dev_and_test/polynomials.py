@@ -551,6 +551,7 @@ def num(st):
 
 
 def is_number(x):
+    """Determine if x is a integer or float"""
     return isinstance(x, int) or isinstance(x, float)
 
 
@@ -603,6 +604,8 @@ def combine_like_terms(terms):
 
 
 def from_roots(roots, varname='x'):
+    """Given a list of roots and a veriable name, varname, return the polynomial that
+    has those exact same roots and no more."""
     return fnc.reduce(lambda p, q: p * q, [Poly([r, -1], varname) for r in roots])
 
 

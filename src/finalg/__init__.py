@@ -33,7 +33,9 @@ __all__ = ["make_finite_algebra",
            "build_cyclic_extension",
            "cyclic_extensions",
            "relabel_group",
-           "groups_of_order"
+           "groups_of_order",
+           "Poly",
+           "FinalgRing"
 ]
 
 from finalg.make_finite_algebra import make_finite_algebra
@@ -52,6 +54,7 @@ from finalg.sympy_interop import from_sympy_permutation_group, to_sympy_permutat
 from finalg.group_construction import automorphisms, inner_automorphisms, automorphism_group, \
     valid_extension_data, reduce_by_conjugacy, build_cyclic_extension, cyclic_extensions, relabel_group, \
     groups_of_order
+from finalg.poly import Poly, FinalgRing
 
 from importlib import resources
 

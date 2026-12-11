@@ -1,0 +1,321 @@
+"""Univariate polynomials over a CoefficientRing.
+
+This module does not depend on the rest of finalg.
+"""
+
+from collections.abc import Mapping
+from numbers import Integral
+
+from finalg.poly.rings import CoefficientRing, infer_ring
+
+
+class Poly:
+    """An immutable polynomial in one variable over a ring.
+
+    This is a formal polynomial: two polynomials are equal if their coefficients
+    are equal, even if, over a finite ring, other polynomials define the same
+    function (see same_function).  The variable commutes with the coefficients,
+    but the coefficients need not commute with each other.
+
+    Parameters
+    ----------
+    coeffs : iterable or mapping
+        Either the coefficients in ascending order of degree, [a0, a1, a2, ...],
+        or a mapping {degree: coefficient}.
+    ring : CoefficientRing, optional
+        If omitted, it is inferred from the coefficients.
+    var : str, optional
+        The name of the variable.
+
+    Scalars in arithmetic
+    ---------------------
+    p + c, p - c and p * c accept anything that ring.coerce accepts.  An int n
+    times a polynomial is the n-fold sum, which exists even in rings without a
+    multiplicative identity.  Because scalars need not commute with the
+    coefficients, c * p and p * c can differ.
+    """
+
+    __slots__ = ("_terms", "_ring", "_var")
+
+    __iter__ = None  # Otherwise p[n] would make iteration over p run forever
+
+    def __init__(self, coeffs=(), ring: CoefficientRing = None, var: str = "x"):
+        if isinstance(coeffs, str):
+            raise TypeError("coeffs must be a list or a dict; polynomial strings "
+                            "are not parsed yet")
+        if isinstance(coeffs, Mapping):
+            pairs = list(coeffs.items())
+        else:
+            pairs = list(enumerate(coeffs))
+        for degree, _ in pairs:
+            if not isinstance(degree, Integral) or degree < 0:
+                raise ValueError(f"A degree must be a non-negative integer, not {degree!r}")
+        if ring is None:
+            ring = infer_ring(c for _, c in pairs)
+        if not isinstance(var, str) or not var.isidentifier():
+            raise ValueError(f"The variable name must be an identifier, not {var!r}")
+        if ring.reserves(var):
+            raise ValueError(f"{var!r} cannot be the variable, because it is already "
+                             f"a symbol of {ring!r}")
+        terms = {int(degree): ring.coerce(c) for degree, c in pairs}
+        self._set(terms, ring, var)
+
+    def _set(self, terms, ring, var):
+        """Store the nonzero terms.  The coefficients must be elements of ring."""
+        terms = {d: c for d, c in terms.items() if not ring.is_zero(c)}
+        object.__setattr__(self, "_terms", terms)
+        object.__setattr__(self, "_ring", ring)
+        object.__setattr__(self, "_var", var)
+
+    def _new(self, terms, var=None):
+        """A polynomial over the same ring, skipping the checks in __init__."""
+        result = object.__new__(Poly)
+        result._set(terms, self._ring, self._var if var is None else var)
+        return result
+
+    @classmethod
+    def monomial(cls, coeff, degree: int, ring: CoefficientRing = None, var: str = "x"):
+        """The polynomial coeff * var**degree."""
+        return cls({degree: coeff}, ring=ring, var=var)
+
+    @classmethod
+    def variable(cls, ring: CoefficientRing = None, var: str = "x"):
+        """The polynomial var.  The ring must have a multiplicative identity."""
+        ring = infer_ring(()) if ring is None else ring
+        if ring.one is None:
+            raise ValueError(f"{ring!r} has no multiplicative identity, so {var!r} "
+                             f"by itself is not a polynomial over it")
+        return cls({1: ring.one}, ring=ring, var=var)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("Poly is immutable")
+
+    def __delattr__(self, name):
+        raise AttributeError("Poly is immutable")
+
+    def __reduce__(self):
+        return Poly, (self._terms, self._ring, self._var)
+
+    # ---------------- Accessors ----------------
+
+    @property
+    def ring(self) -> CoefficientRing:
+        return self._ring
+
+    @property
+    def var(self) -> str:
+        return self._var
+
+    @property
+    def degree(self) -> int:
+        """The highest degree with a nonzero coefficient; -1 for the zero polynomial."""
+        return max(self._terms, default=-1)
+
+    @property
+    def leading_coefficient(self):
+        """The coefficient of the highest degree term; zero for the zero polynomial."""
+        return self[max(self.degree, 0)]
+
+    def __getitem__(self, degree: int):
+        """The coefficient of var**degree."""
+        if not isinstance(degree, Integral):
+            raise TypeError(f"A degree must be an integer, not {degree!r}")
+        if degree < 0:
+            raise IndexError("A degree cannot be negative")
+        return self._terms.get(degree, self._ring.zero)
+
+    def items(self) -> list:
+        """The (degree, coefficient) pairs of the nonzero terms, in ascending order."""
+        return sorted(self._terms.items())
+
+    def coefficients(self) -> list:
+        """All coefficients from degree 0 up to the degree of the polynomial."""
+        return [self[d] for d in range(self.degree + 1)]
+
+    def is_zero(self) -> bool:
+        return not self._terms
+
+    def is_constant(self) -> bool:
+        return self.degree <= 0
+
+    def __bool__(self):
+        return bool(self._terms)
+
+    # ---------------- Comparison ----------------
+
+    def __eq__(self, other):
+        """Equal to a polynomial with the same ring and coefficients (and the same
+        variable, unless constant), or, if constant, to that ring element."""
+        if isinstance(other, Poly):
+            return (self._ring == other._ring
+                    and self._terms == other._terms
+                    and (self.is_constant() or self._var == other._var))
+        if self._ring.is_element(other):
+            return self.is_constant() and self[0] == other
+        return NotImplemented
+
+    def __hash__(self):
+        if self.is_constant():
+            return hash(self[0])  # Must agree with equality to ring elements
+        return hash((self._var, frozenset(self._terms.items())))
+
+    def same_function(self, other) -> bool:
+        """True if self(r) == other(r) for every r in a finite ring."""
+        self._check_ring(other)
+        if self._ring.elements is None:
+            raise ValueError(f"{self._ring!r} is not finite")
+        return all(self(r) == other(r) for r in self._ring.elements)
+
+    # ---------------- Arithmetic ----------------
+
+    def _check_ring(self, other):
+        if self._ring != other._ring:
+            raise ValueError(f"The polynomials are over different rings: "
+                             f"{self._ring!r} and {other._ring!r}")
+
+    def _result_var(self, other):
+        """The variable of a sum or product.  A constant takes the other's variable."""
+        if self._var == other._var or other.is_constant():
+            return self._var
+        if self.is_constant():
+            return other._var
+        raise ValueError(f"The variables differ: {self._var!r} and {other._var!r}")
+
+    def _operand(self, value):
+        """value as a polynomial that can be combined with self, or NotImplemented."""
+        if isinstance(value, Poly):
+            self._check_ring(value)
+            return value
+        try:
+            return self._new({0: self._ring.coerce(value)})
+        except TypeError:
+            return NotImplemented
+
+    def __pos__(self):
+        return self
+
+    def __neg__(self):
+        return self._new({d: -c for d, c in self._terms.items()})
+
+    def __add__(self, other):
+        other = self._operand(other)
+        if other is NotImplemented:
+            return NotImplemented
+        var = self._result_var(other)
+        terms = dict(self._terms)
+        for d, c in other._terms.items():
+            terms[d] = terms[d] + c if d in terms else c
+        return self._new(terms, var)
+
+    __radd__ = __add__  # Addition in a ring is commutative
+
+    def __sub__(self, other):
+        other = self._operand(other)
+        if other is NotImplemented:
+            return NotImplemented
+        return self + (-other)
+
+    def __rsub__(self, other):
+        other = self._operand(other)
+        if other is NotImplemented:
+            return NotImplemented
+        return other + (-self)
+
+    def _times(self, other):
+        """The product self * other of two polynomials, keeping the order of factors."""
+        var = self._result_var(other)
+        terms = {}
+        for i, a in self._terms.items():
+            for j, b in other._terms.items():
+                product = a * b
+                terms[i + j] = terms[i + j] + product if i + j in terms else product
+        return self._new(terms, var)
+
+    def _int_multiple(self, n):
+        return self._new({d: self._ring.int_multiple(n, c) for d, c in self._terms.items()})
+
+    def __mul__(self, other):
+        if isinstance(other, Integral):
+            return self._int_multiple(int(other))
+        other = self._operand(other)
+        if other is NotImplemented:
+            return NotImplemented
+        return self._times(other)
+
+    def __rmul__(self, other):
+        if isinstance(other, Integral):
+            return self._int_multiple(int(other))
+        other = self._operand(other)
+        if other is NotImplemented:
+            return NotImplemented
+        return other._times(self)  # The scalar stays on the left
+
+    def __pow__(self, n):
+        if not isinstance(n, Integral):
+            return NotImplemented
+        if n < 0:
+            raise ValueError("A polynomial cannot be raised to a negative power")
+        if n == 0:
+            if self._ring.one is None:
+                raise ValueError(f"{self._ring!r} has no multiplicative identity, "
+                                 f"so p**0 is not defined")
+            return self._new({0: self._ring.one})
+        result, base, n = None, self, int(n)
+        while n:  # Square and multiply; valid because the ring is associative
+            if n & 1:
+                result = base if result is None else result._times(base)
+            n >>= 1
+            if n:
+                base = base._times(base)
+        return result
+
+    # ---------------- Evaluation ----------------
+
+    def evaluate(self, x, coefficients: str = "left"):
+        """Substitute x, a ring element or a polynomial, for the variable.
+
+        With coefficients="left" (the default) the result is sum(a_i * x**i), and
+        with coefficients="right" it is sum(x**i * a_i).  The two agree if x
+        commutes with the coefficients.  Over a noncommutative ring,
+        (p * q)(r) need not equal p(r) * q(r).
+
+        Substituting a polynomial gives the composition of the two polynomials.
+        """
+        if coefficients not in ("left", "right"):
+            raise ValueError(f"coefficients must be 'left' or 'right', not {coefficients!r}")
+        if isinstance(x, Poly):
+            self._check_ring(x)
+            result = x._new({})
+            constant = x._new
+        else:
+            x = self._ring.coerce(x)
+            result = self._ring.zero
+
+            def constant(terms):
+                return terms.get(0, self._ring.zero)
+
+        # Horner's method, which never needs x**0 or a multiplicative identity
+        for degree in range(self.degree, -1, -1):
+            result = result * x if coefficients == "left" else x * result
+            if degree in self._terms:
+                result = result + constant({0: self._terms[degree]})
+        return result
+
+    def __call__(self, x):
+        return self.evaluate(x)
+
+    # ---------------- Representation ----------------
+
+    def __repr__(self):
+        literal = self._ring.literal
+        nonzero = len(self._terms)
+        if self.degree + 1 > 2 * nonzero + 4:  # Mostly zeros, so use a dict
+            body = "{" + ", ".join(f"{d}: {literal(c)}" for d, c in self.items()) + "}"
+        else:
+            body = "[" + ", ".join(literal(c) for c in self.coefficients()) + "]"
+        args = [body]
+        if self._ring != infer_ring(()):
+            args.append(f"ring={self._ring!r}")
+        if self._var != "x":
+            args.append(f"var={self._var!r}")
+        return f"Poly({', '.join(args)})"

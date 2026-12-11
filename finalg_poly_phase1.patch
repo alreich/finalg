@@ -1,0 +1,1070 @@
+diff --git a/docs/api.rst b/docs/api.rst
+index 1934eb1..9c88970 100644
+--- a/docs/api.rst
++++ b/docs/api.rst
+@@ -73,6 +73,15 @@ Construction & utilities
+ .. automodule:: finalg.group_catalog
+    :members:
+ 
++.. automodule:: finalg.poly.polynomial
++   :members:
++
++.. automodule:: finalg.poly.rings
++   :members:
++
++.. automodule:: finalg.poly.finalg_ring
++   :members:
++
+ .. automodule:: finalg.sympy_interop
+    :members:
+ 
+diff --git a/src/finalg/__init__.py b/src/finalg/__init__.py
+index c5a9330..bc93577 100644
+--- a/src/finalg/__init__.py
++++ b/src/finalg/__init__.py
+@@ -33,7 +33,9 @@ __all__ = ["make_finite_algebra",
+            "build_cyclic_extension",
+            "cyclic_extensions",
+            "relabel_group",
+-           "groups_of_order"
++           "groups_of_order",
++           "Poly",
++           "FinalgRing"
+ ]
+ 
+ from finalg.make_finite_algebra import make_finite_algebra
+@@ -52,6 +54,7 @@ from finalg.sympy_interop import from_sympy_permutation_group, to_sympy_permutat
+ from finalg.group_construction import automorphisms, inner_automorphisms, automorphism_group, \
+     valid_extension_data, reduce_by_conjugacy, build_cyclic_extension, cyclic_extensions, relabel_group, \
+     groups_of_order
++from finalg.poly import Poly, FinalgRing
+ 
+ from importlib import resources
+ 
+diff --git a/src/finalg/element.py b/src/finalg/element.py
+index 5918112..79eda18 100644
+--- a/src/finalg/element.py
++++ b/src/finalg/element.py
+@@ -38,10 +38,14 @@ class Element:
+         return self._name
+ 
+     def __add__(self, other):
++        if not isinstance(other, Element):
++            return NotImplemented  # Let the other operand try, e.g. a Poly
+         elem = self._algebra.op(self._name, other.name)
+         return Element(elem, self._algebra)
+ 
+     def __sub__(self, other):
++        if not isinstance(other, Element):
++            return NotImplemented  # Let the other operand try, e.g. a Poly
+         if hasattr(self._algebra, 'sub'):
+             elem = self._algebra.sub(self._name, other.name)
+             return Element(elem, self._algebra)
+@@ -55,6 +59,8 @@ class Element:
+         return None
+ 
+     def __mul__(self, other):
++        if not isinstance(other, Element):
++            return NotImplemented  # Let the other operand try, e.g. a Poly
+         if hasattr(self._algebra, 'mult'):
+             elem = self._algebra.mult(self._name, other.name)
+             return Element(elem, self._algebra)
+@@ -62,6 +68,8 @@ class Element:
+             raise ValueError(f"{self._algebra.name} does not support multiplication")
+ 
+     def __truediv__(self, other):
++        if not isinstance(other, Element):
++            return NotImplemented  # Let the other operand try, e.g. a Poly
+         if hasattr(self._algebra, 'div'):
+             elem = self._algebra.div(self._name, other.name)
+             return Element(elem, self._algebra)
+diff --git a/src/finalg/poly/__init__.py b/src/finalg/poly/__init__.py
+new file mode 100644
+index 0000000..e0b63b7
+--- /dev/null
++++ b/src/finalg/poly/__init__.py
+@@ -0,0 +1,20 @@
++"""Univariate polynomials over a ring.
++
++>>> from finalg import generate_algebra_mod_n
++>>> from finalg.poly import Poly, FinalgRing
++>>> p = Poly([-2, -4, 1])                          # integer coefficients
++>>> p * p
++Poly([4, 16, 12, -8, 1])
++>>> z4 = FinalgRing(generate_algebra_mod_n(4))     # coefficients in a finalg ring
++>>> q = Poly(['1', '2'], ring=z4)
++>>> q ** 2                                         # 2 is a zero divisor in Z4
++Poly(['1'], ring=FinalgRing(<R4>))
++"""
++
++from finalg.poly.rings import CoefficientRing, IntegerRing, ZZ, infer_ring, register_inference
++from finalg.poly.polynomial import Poly
++# Importing this module also registers the inference of finalg rings
++from finalg.poly.finalg_ring import FinalgRing
++
++__all__ = ["Poly", "CoefficientRing", "IntegerRing", "ZZ", "FinalgRing", "infer_ring",
++           "register_inference"]
+diff --git a/src/finalg/poly/finalg_ring.py b/src/finalg/poly/finalg_ring.py
+new file mode 100644
+index 0000000..13a8d1c
+--- /dev/null
++++ b/src/finalg/poly/finalg_ring.py
+@@ -0,0 +1,98 @@
++"""The adapter that lets finalg Rings and Fields supply polynomial coefficients."""
++
++from numbers import Integral
++
++from finalg.element import Element
++from finalg.poly.rings import CoefficientRing, register_inference
++from finalg.ring import Ring
++
++
++class FinalgRing(CoefficientRing):
++    """Coefficients taken from a finalg Ring or Field.
++
++    Coefficients are stored as finalg Elements.  Wherever a coefficient is
++    expected, you may give an Element, the element's name (a str), or an int.
++    Note the difference between the last two: the str '1' is the element named
++    '1', while the int 1 is the ring's multiplicative identity, whatever its name.
++    """
++
++    def __init__(self, algebra: Ring):
++        if not isinstance(algebra, Ring):
++            raise TypeError(f"Expected a finalg Ring or Field, not {type(algebra).__name__}")
++        self._algebra = algebra
++        self._elements = algebra.element_map()  # name -> Element
++        self._zero = self._elements[algebra.zero]
++        self._one = None if algebra.one is None else self._elements[algebra.one]
++        self._commutative = algebra.mult_is_commutative()
++
++    @property
++    def algebra(self) -> Ring:
++        """The underlying finalg Ring or Field."""
++        return self._algebra
++
++    @property
++    def zero(self) -> Element:
++        return self._zero
++
++    @property
++    def one(self):
++        return self._one
++
++    @property
++    def is_commutative(self) -> bool:
++        return self._commutative
++
++    @property
++    def elements(self) -> tuple:
++        return tuple(self._elements.values())
++
++    def is_element(self, value) -> bool:
++        return isinstance(value, Element) and value.algebra == self._algebra
++
++    def coerce(self, value) -> Element:
++        if isinstance(value, Element):
++            if value.algebra != self._algebra:
++                raise ValueError(f"{value} is an element of {value.algebra.name}, "
++                                 f"not of {self._algebra.name}")
++            return self._elements[value.name]
++        if isinstance(value, str):
++            if value not in self._elements:
++                raise ValueError(f"{value!r} is not an element of {self._algebra.name}")
++            return self._elements[value]
++        if isinstance(value, Integral):
++            if value == 0:
++                return self._zero
++            if self._one is None:
++                raise ValueError(f"{self._algebra.name} has no multiplicative identity, "
++                                 f"so {value} does not name an element of it")
++            return self.int_multiple(int(value), self._one)
++        raise TypeError(f"Cannot convert {type(value).__name__} to an element of "
++                        f"{self._algebra.name}")
++
++    def int_multiple(self, n: int, a: Element) -> Element:
++        # The order of every element of the additive group divides the ring's order
++        return super().int_multiple(n % self._algebra.order, a)
++
++    def literal(self, a: Element) -> str:
++        return repr(a.name)
++
++    def reserves(self, symbol: str) -> bool:
++        return symbol in self._elements
++
++    def __eq__(self, other):
++        if isinstance(other, FinalgRing):
++            return self._algebra == other._algebra
++        return NotImplemented
++
++    def __hash__(self):
++        return hash(self._algebra)
++
++    def __repr__(self):
++        return f"FinalgRing(<{self._algebra.name}>)"
++
++
++@register_inference
++def _infer_finalg_ring(value):
++    if isinstance(value, Element) and isinstance(value.algebra, Ring):
++        return FinalgRing(value.algebra)
++    return None
+diff --git a/src/finalg/poly/polynomial.py b/src/finalg/poly/polynomial.py
+new file mode 100644
+index 0000000..a8b12e5
+--- /dev/null
++++ b/src/finalg/poly/polynomial.py
+@@ -0,0 +1,321 @@
++"""Univariate polynomials over a CoefficientRing.
++
++This module does not depend on the rest of finalg.
++"""
++
++from collections.abc import Mapping
++from numbers import Integral
++
++from finalg.poly.rings import CoefficientRing, infer_ring
++
++
++class Poly:
++    """An immutable polynomial in one variable over a ring.
++
++    This is a formal polynomial: two polynomials are equal if their coefficients
++    are equal, even if, over a finite ring, other polynomials define the same
++    function (see same_function).  The variable commutes with the coefficients,
++    but the coefficients need not commute with each other.
++
++    Parameters
++    ----------
++    coeffs : iterable or mapping
++        Either the coefficients in ascending order of degree, [a0, a1, a2, ...],
++        or a mapping {degree: coefficient}.
++    ring : CoefficientRing, optional
++        If omitted, it is inferred from the coefficients.
++    var : str, optional
++        The name of the variable.
++
++    Scalars in arithmetic
++    ---------------------
++    p + c, p - c and p * c accept anything that ring.coerce accepts.  An int n
++    times a polynomial is the n-fold sum, which exists even in rings without a
++    multiplicative identity.  Because scalars need not commute with the
++    coefficients, c * p and p * c can differ.
++    """
++
++    __slots__ = ("_terms", "_ring", "_var")
++
++    __iter__ = None  # Otherwise p[n] would make iteration over p run forever
++
++    def __init__(self, coeffs=(), ring: CoefficientRing = None, var: str = "x"):
++        if isinstance(coeffs, str):
++            raise TypeError("coeffs must be a list or a dict; polynomial strings "
++                            "are not parsed yet")
++        if isinstance(coeffs, Mapping):
++            pairs = list(coeffs.items())
++        else:
++            pairs = list(enumerate(coeffs))
++        for degree, _ in pairs:
++            if not isinstance(degree, Integral) or degree < 0:
++                raise ValueError(f"A degree must be a non-negative integer, not {degree!r}")
++        if ring is None:
++            ring = infer_ring(c for _, c in pairs)
++        if not isinstance(var, str) or not var.isidentifier():
++            raise ValueError(f"The variable name must be an identifier, not {var!r}")
++        if ring.reserves(var):
++            raise ValueError(f"{var!r} cannot be the variable, because it is already "
++                             f"a symbol of {ring!r}")
++        terms = {int(degree): ring.coerce(c) for degree, c in pairs}
++        self._set(terms, ring, var)
++
++    def _set(self, terms, ring, var):
++        """Store the nonzero terms.  The coefficients must be elements of ring."""
++        terms = {d: c for d, c in terms.items() if not ring.is_zero(c)}
++        object.__setattr__(self, "_terms", terms)
++        object.__setattr__(self, "_ring", ring)
++        object.__setattr__(self, "_var", var)
++
++    def _new(self, terms, var=None):
++        """A polynomial over the same ring, skipping the checks in __init__."""
++        result = object.__new__(Poly)
++        result._set(terms, self._ring, self._var if var is None else var)
++        return result
++
++    @classmethod
++    def monomial(cls, coeff, degree: int, ring: CoefficientRing = None, var: str = "x"):
++        """The polynomial coeff * var**degree."""
++        return cls({degree: coeff}, ring=ring, var=var)
++
++    @classmethod
++    def variable(cls, ring: CoefficientRing = None, var: str = "x"):
++        """The polynomial var.  The ring must have a multiplicative identity."""
++        ring = infer_ring(()) if ring is None else ring
++        if ring.one is None:
++            raise ValueError(f"{ring!r} has no multiplicative identity, so {var!r} "
++                             f"by itself is not a polynomial over it")
++        return cls({1: ring.one}, ring=ring, var=var)
++
++    def __setattr__(self, name, value):
++        raise AttributeError("Poly is immutable")
++
++    def __delattr__(self, name):
++        raise AttributeError("Poly is immutable")
++
++    def __reduce__(self):
++        return Poly, (self._terms, self._ring, self._var)
++
++    # ---------------- Accessors ----------------
++
++    @property
++    def ring(self) -> CoefficientRing:
++        return self._ring
++
++    @property
++    def var(self) -> str:
++        return self._var
++
++    @property
++    def degree(self) -> int:
++        """The highest degree with a nonzero coefficient; -1 for the zero polynomial."""
++        return max(self._terms, default=-1)
++
++    @property
++    def leading_coefficient(self):
++        """The coefficient of the highest degree term; zero for the zero polynomial."""
++        return self[max(self.degree, 0)]
++
++    def __getitem__(self, degree: int):
++        """The coefficient of var**degree."""
++        if not isinstance(degree, Integral):
++            raise TypeError(f"A degree must be an integer, not {degree!r}")
++        if degree < 0:
++            raise IndexError("A degree cannot be negative")
++        return self._terms.get(degree, self._ring.zero)
++
++    def items(self) -> list:
++        """The (degree, coefficient) pairs of the nonzero terms, in ascending order."""
++        return sorted(self._terms.items())
++
++    def coefficients(self) -> list:
++        """All coefficients from degree 0 up to the degree of the polynomial."""
++        return [self[d] for d in range(self.degree + 1)]
++
++    def is_zero(self) -> bool:
++        return not self._terms
++
++    def is_constant(self) -> bool:
++        return self.degree <= 0
++
++    def __bool__(self):
++        return bool(self._terms)
++
++    # ---------------- Comparison ----------------
++
++    def __eq__(self, other):
++        """Equal to a polynomial with the same ring and coefficients (and the same
++        variable, unless constant), or, if constant, to that ring element."""
++        if isinstance(other, Poly):
++            return (self._ring == other._ring
++                    and self._terms == other._terms
++                    and (self.is_constant() or self._var == other._var))
++        if self._ring.is_element(other):
++            return self.is_constant() and self[0] == other
++        return NotImplemented
++
++    def __hash__(self):
++        if self.is_constant():
++            return hash(self[0])  # Must agree with equality to ring elements
++        return hash((self._var, frozenset(self._terms.items())))
++
++    def same_function(self, other) -> bool:
++        """True if self(r) == other(r) for every r in a finite ring."""
++        self._check_ring(other)
++        if self._ring.elements is None:
++            raise ValueError(f"{self._ring!r} is not finite")
++        return all(self(r) == other(r) for r in self._ring.elements)
++
++    # ---------------- Arithmetic ----------------
++
++    def _check_ring(self, other):
++        if self._ring != other._ring:
++            raise ValueError(f"The polynomials are over different rings: "
++                             f"{self._ring!r} and {other._ring!r}")
++
++    def _result_var(self, other):
++        """The variable of a sum or product.  A constant takes the other's variable."""
++        if self._var == other._var or other.is_constant():
++            return self._var
++        if self.is_constant():
++            return other._var
++        raise ValueError(f"The variables differ: {self._var!r} and {other._var!r}")
++
++    def _operand(self, value):
++        """value as a polynomial that can be combined with self, or NotImplemented."""
++        if isinstance(value, Poly):
++            self._check_ring(value)
++            return value
++        try:
++            return self._new({0: self._ring.coerce(value)})
++        except TypeError:
++            return NotImplemented
++
++    def __pos__(self):
++        return self
++
++    def __neg__(self):
++        return self._new({d: -c for d, c in self._terms.items()})
++
++    def __add__(self, other):
++        other = self._operand(other)
++        if other is NotImplemented:
++            return NotImplemented
++        var = self._result_var(other)
++        terms = dict(self._terms)
++        for d, c in other._terms.items():
++            terms[d] = terms[d] + c if d in terms else c
++        return self._new(terms, var)
++
++    __radd__ = __add__  # Addition in a ring is commutative
++
++    def __sub__(self, other):
++        other = self._operand(other)
++        if other is NotImplemented:
++            return NotImplemented
++        return self + (-other)
++
++    def __rsub__(self, other):
++        other = self._operand(other)
++        if other is NotImplemented:
++            return NotImplemented
++        return other + (-self)
++
++    def _times(self, other):
++        """The product self * other of two polynomials, keeping the order of factors."""
++        var = self._result_var(other)
++        terms = {}
++        for i, a in self._terms.items():
++            for j, b in other._terms.items():
++                product = a * b
++                terms[i + j] = terms[i + j] + product if i + j in terms else product
++        return self._new(terms, var)
++
++    def _int_multiple(self, n):
++        return self._new({d: self._ring.int_multiple(n, c) for d, c in self._terms.items()})
++
++    def __mul__(self, other):
++        if isinstance(other, Integral):
++            return self._int_multiple(int(other))
++        other = self._operand(other)
++        if other is NotImplemented:
++            return NotImplemented
++        return self._times(other)
++
++    def __rmul__(self, other):
++        if isinstance(other, Integral):
++            return self._int_multiple(int(other))
++        other = self._operand(other)
++        if other is NotImplemented:
++            return NotImplemented
++        return other._times(self)  # The scalar stays on the left
++
++    def __pow__(self, n):
++        if not isinstance(n, Integral):
++            return NotImplemented
++        if n < 0:
++            raise ValueError("A polynomial cannot be raised to a negative power")
++        if n == 0:
++            if self._ring.one is None:
++                raise ValueError(f"{self._ring!r} has no multiplicative identity, "
++                                 f"so p**0 is not defined")
++            return self._new({0: self._ring.one})
++        result, base, n = None, self, int(n)
++        while n:  # Square and multiply; valid because the ring is associative
++            if n & 1:
++                result = base if result is None else result._times(base)
++            n >>= 1
++            if n:
++                base = base._times(base)
++        return result
++
++    # ---------------- Evaluation ----------------
++
++    def evaluate(self, x, coefficients: str = "left"):
++        """Substitute x, a ring element or a polynomial, for the variable.
++
++        With coefficients="left" (the default) the result is sum(a_i * x**i), and
++        with coefficients="right" it is sum(x**i * a_i).  The two agree if x
++        commutes with the coefficients.  Over a noncommutative ring,
++        (p * q)(r) need not equal p(r) * q(r).
++
++        Substituting a polynomial gives the composition of the two polynomials.
++        """
++        if coefficients not in ("left", "right"):
++            raise ValueError(f"coefficients must be 'left' or 'right', not {coefficients!r}")
++        if isinstance(x, Poly):
++            self._check_ring(x)
++            result = x._new({})
++            constant = x._new
++        else:
++            x = self._ring.coerce(x)
++            result = self._ring.zero
++
++            def constant(terms):
++                return terms.get(0, self._ring.zero)
++
++        # Horner's method, which never needs x**0 or a multiplicative identity
++        for degree in range(self.degree, -1, -1):
++            result = result * x if coefficients == "left" else x * result
++            if degree in self._terms:
++                result = result + constant({0: self._terms[degree]})
++        return result
++
++    def __call__(self, x):
++        return self.evaluate(x)
++
++    # ---------------- Representation ----------------
++
++    def __repr__(self):
++        literal = self._ring.literal
++        nonzero = len(self._terms)
++        if self.degree + 1 > 2 * nonzero + 4:  # Mostly zeros, so use a dict
++            body = "{" + ", ".join(f"{d}: {literal(c)}" for d, c in self.items()) + "}"
++        else:
++            body = "[" + ", ".join(literal(c) for c in self.coefficients()) + "]"
++        args = [body]
++        if self._ring != infer_ring(()):
++            args.append(f"ring={self._ring!r}")
++        if self._var != "x":
++            args.append(f"var={self._var!r}")
++        return f"Poly({', '.join(args)})"
+diff --git a/src/finalg/poly/rings.py b/src/finalg/poly/rings.py
+new file mode 100644
+index 0000000..69a8a11
+--- /dev/null
++++ b/src/finalg/poly/rings.py
+@@ -0,0 +1,153 @@
++"""Coefficient rings for polynomials.
++
++Arithmetic dunder methods are enough to add and multiply coefficients, but they
++do not say what zero and one are, how to turn user input into a coefficient, or
++how to write a coefficient down.  A CoefficientRing supplies those things.
++
++This module does not depend on the rest of finalg.
++"""
++
++from abc import ABC, abstractmethod
++from numbers import Integral
++
++
++class CoefficientRing(ABC):
++    """An associative ring that supplies the coefficients of polynomials.
++
++    Elements of the ring must support +, binary -, unary -, * and == with each
++    other.  Multiplication need not be commutative, and there need not be a
++    multiplicative identity.
++    """
++
++    @property
++    @abstractmethod
++    def zero(self):
++        """The additive identity."""
++
++    @property
++    @abstractmethod
++    def one(self):
++        """The multiplicative identity, or None if the ring does not have one."""
++
++    @property
++    @abstractmethod
++    def is_commutative(self) -> bool:
++        """True if multiplication is commutative."""
++
++    @property
++    def elements(self):
++        """A tuple of all of the elements, if the ring is finite; otherwise None."""
++        return None
++
++    @abstractmethod
++    def is_element(self, value) -> bool:
++        """True if value is an element of this ring, without any conversion."""
++
++    @abstractmethod
++    def coerce(self, value):
++        """Convert value to an element of this ring.
++
++        An integer n means n times the multiplicative identity.  Raises TypeError
++        if values of this type cannot be converted, and ValueError if this
++        particular value cannot be.
++        """
++
++    def is_zero(self, a) -> bool:
++        """True if the ring element a is the additive identity."""
++        return a == self.zero
++
++    def int_multiple(self, n: int, a):
++        """Return a + a + ... + a (n terms), for any integer n and ring element a.
++
++        This is defined even if the ring has no multiplicative identity.
++        """
++        if n < 0:
++            n, a = -n, -a
++        result = self.zero
++        while n:
++            if n & 1:
++                result = result + a
++            n >>= 1
++            if n:
++                a = a + a
++        return result
++
++    def literal(self, a) -> str:
++        """Python source for the element a, in a form that coerce() accepts."""
++        return repr(a)
++
++    def reserves(self, symbol: str) -> bool:
++        """True if symbol already means something in this ring, so that it cannot
++        be used as the name of a polynomial's variable."""
++        return False
++
++
++class IntegerRing(CoefficientRing):
++    """The ring of integers, using Python's int."""
++
++    @property
++    def zero(self) -> int:
++        return 0
++
++    @property
++    def one(self) -> int:
++        return 1
++
++    @property
++    def is_commutative(self) -> bool:
++        return True
++
++    def is_element(self, value) -> bool:
++        return isinstance(value, Integral)
++
++    def coerce(self, value) -> int:
++        if isinstance(value, Integral):
++            return int(value)
++        raise TypeError(f"Not an integer: {value!r}")
++
++    def int_multiple(self, n: int, a: int) -> int:
++        return n * a
++
++    def __eq__(self, other):
++        if isinstance(other, IntegerRing):
++            return True
++        return NotImplemented
++
++    def __hash__(self):
++        return hash(IntegerRing)
++
++    def __repr__(self):
++        return "ZZ"
++
++
++ZZ = IntegerRing()
++
++# Functions that take a value and return its ring, or None if they don't recognize it.
++_inferences = []
++
++
++def register_inference(function):
++    """Register a function that maps a coefficient to its CoefficientRing, or to
++    None if it does not recognize the coefficient's type."""
++    _inferences.append(function)
++    return function
++
++
++def infer_ring(values) -> CoefficientRing:
++    """Return the ring that the coefficients in values belong to.
++
++    Integers fit into every ring, so any other recognized element decides the
++    ring.  If there are only integers (or nothing), the ring is ZZ.
++    """
++    unrecognized = []
++    for value in values:
++        if isinstance(value, Integral):
++            continue
++        for inference in _inferences:
++            ring = inference(value)
++            if ring is not None:
++                return ring
++        unrecognized.append(value)
++    if unrecognized:
++        raise TypeError(f"Cannot infer a ring from {unrecognized[0]!r}; use the ring argument")
++    return ZZ
+diff --git a/tests/test_poly.py b/tests/test_poly.py
+new file mode 100644
+index 0000000..0546a7b
+--- /dev/null
++++ b/tests/test_poly.py
+@@ -0,0 +1,368 @@
++"""Tests for finalg.poly: polynomials over the integers and over finalg rings."""
++
++import copy
++import itertools as it
++import pickle
++import random
++
++import pytest
++
++import finalg
++from finalg import (FinalgRing, InfixNotation, Poly, generate_algebra_mod_n,
++                    generate_nxn_matrix_algebra, generate_powerset_ring, make_finite_algebra)
++from finalg.poly import ZZ
++
++
++def _even_residues_mod_8():
++    """The ring 2Z/8Z = {0, 2, 4, 6}, which has no multiplicative identity."""
++    values = [0, 2, 4, 6]
++    add = [[values.index((a + b) % 8) for b in values] for a in values]
++    mult = [[values.index((a * b) % 8) for b in values] for a in values]
++    return make_finite_algebra("2Z8", "Even residues mod 8", [str(v) for v in values],
++                               add, mult)
++
++
++Z4 = FinalgRing(generate_algebra_mod_n(4))
++F5 = FinalgRing(generate_algebra_mod_n(5))
++POWERSET = FinalgRing(generate_powerset_ring(2))
++NO_ONE = FinalgRing(_even_residues_mod_8())
++MATRIX = FinalgRing(generate_nxn_matrix_algebra(generate_algebra_mod_n(2))[0])  # 2x2 over Z2
++
++SMALL_RINGS = [Z4, POWERSET, NO_ONE]
++ALL_RINGS = [ZZ, Z4, F5, POWERSET, NO_ONE, MATRIX]
++
++
++def _ring_id(ring):
++    return "ZZ" if ring == ZZ else ring.algebra.name
++
++
++def _linear_polys(ring):
++    """Every polynomial of degree <= 1 over a finite ring."""
++    return [Poly([a, b], ring=ring) for a, b in it.product(ring.elements, repeat=2)]
++
++
++def _random_poly(ring, rng, max_degree=3):
++    values = range(-9, 10) if ring == ZZ else ring.elements
++    return Poly([rng.choice(values) for _ in range(rng.randint(0, max_degree + 1))], ring=ring)
++
++
++def _check_axioms(p, q, r):
++    assert p + q == q + p
++    assert (p + q) + r == p + (q + r)
++    assert (p * q) * r == p * (q * r)
++    assert p * (q + r) == p * q + p * r
++    assert (p + q) * r == p * r + q * r
++    assert p - q == p + (-q)
++    assert (p - p).is_zero()
++    assert p + 0 == p
++
++
++# ---------------- Ring axioms ----------------
++
++@pytest.mark.parametrize("ring", SMALL_RINGS, ids=_ring_id)
++def test_axioms_exhaustive_degree_one(ring):
++    polys = _linear_polys(ring)
++    for p, q, r in it.product(polys, repeat=3):
++        _check_axioms(p, q, r)
++
++
++@pytest.mark.parametrize("ring", ALL_RINGS, ids=_ring_id)
++def test_axioms_random(ring):
++    rng = random.Random(2026)
++    for _ in range(200):
++        _check_axioms(*(_random_poly(ring, rng) for _ in range(3)))
++
++
++@pytest.mark.parametrize("ring", ALL_RINGS, ids=_ring_id)
++def test_commutativity_follows_the_ring(ring):
++    rng = random.Random(7)
++    pairs = [(_random_poly(ring, rng), _random_poly(ring, rng)) for _ in range(200)]
++    assert all(p * q == q * p for p, q in pairs) == ring.is_commutative
++
++
++# ---------------- Construction and accessors ----------------
++
++def test_construction_and_accessors():
++    p = Poly([-2, -4, 7, 0, -3, 0, 0])
++    assert p.ring == ZZ
++    assert p.var == "x"
++    assert p.degree == 4
++    assert p.leading_coefficient == -3
++    assert p.coefficients() == [-2, -4, 7, 0, -3]
++    assert p.items() == [(0, -2), (1, -4), (2, 7), (4, -3)]
++    assert (p[2], p[3], p[99]) == (7, 0, 0)
++    assert Poly({4: -3, 0: -2, 1: -4, 2: 7}) == p
++    assert Poly.monomial(-3, 4) == Poly([0, 0, 0, 0, -3])
++    assert Poly.variable() == Poly([0, 1])
++
++
++def test_zero_polynomial():
++    zero = Poly()
++    assert zero == Poly([0, 0]) == 0
++    assert zero.degree == -1
++    assert zero.leading_coefficient == 0
++    assert zero.coefficients() == []
++    assert not zero and zero.is_zero() and zero.is_constant()
++
++
++@pytest.mark.parametrize("bad, error", [
++    (lambda: Poly("1 + x"), TypeError),
++    (lambda: Poly([1.5]), TypeError),
++    (lambda: Poly({-1: 1}), ValueError),
++    (lambda: Poly([1], var="2x"), ValueError),
++    (lambda: Poly(["1"]), TypeError),                      # a name needs a ring
++    (lambda: Poly(["7"], ring=Z4), ValueError),            # not an element
++    (lambda: Poly([1], ring=NO_ONE), ValueError),          # no identity
++    (lambda: Poly.variable(ring=NO_ONE), ValueError),
++    (lambda: Poly(["a1"], ring=MATRIX, var="a1"), ValueError),  # clashes with an element
++    (lambda: Poly([1])[-1], IndexError),
++    (lambda: iter(Poly([1])), TypeError),
++])
++def test_bad_input(bad, error):
++    with pytest.raises(error):
++        bad()
++
++
++def test_finalg_coefficients():
++    with InfixNotation(Z4.algebra) as e:
++        p = Poly([e["1"], e["2"]])              # ring inferred from the Elements
++    assert p.ring == Z4
++    assert p == Poly(["1", "2"], ring=Z4) == Poly([1, 2], ring=Z4) == Poly([5, -2], ring=Z4)
++    assert p[0].name == "1"
++
++
++def test_int_means_identity_not_element_name():
++    # In the matrix ring, the identity is named 'a9' and 'a1' is something else
++    assert Poly([1], ring=MATRIX)[0] == MATRIX.one
++    assert MATRIX.one.name == "a9"
++
++
++def test_immutable():
++    p = Poly([1, 2])
++    with pytest.raises(AttributeError):
++        p.var = "y"
++    items = p.items()
++    items.clear()
++    assert p.degree == 1
++
++
++@pytest.mark.parametrize("p", [Poly([1, 2], var="y"), Poly(["1", "2"], ring=Z4)])
++def test_copy_and_pickle(p):
++    assert copy.copy(p) == p
++    assert copy.deepcopy(p) == p
++    assert pickle.loads(pickle.dumps(p)) == p
++
++
++# ---------------- Equality and hashing ----------------
++
++def test_equality():
++    assert Poly([1, 2]) == Poly([1, 2])
++    assert Poly([1, 2]) != Poly([1, 3])
++    assert Poly([1, 2]) != Poly([1, 2], var="y")
++    assert Poly([5]) == Poly([5], var="y") == 5
++    assert Poly([1, 2]) != "1 + 2*x"
++    assert Poly([1]) != Poly([1], ring=Z4)
++    assert Poly([1], ring=Z4) == Z4.one
++    assert len({Poly([1, 2]), Poly([1, 2]), Poly([3]), 3}) == 2
++
++
++def test_equal_rings_are_interchangeable():
++    other = FinalgRing(generate_algebra_mod_n(4))
++    assert other == Z4
++    assert Poly([1, 2], ring=Z4) + Poly([1], ring=other) == Poly([2, 2], ring=Z4)
++
++
++def test_mixing_rings_is_an_error():
++    with pytest.raises(ValueError):
++        Poly([1], ring=Z4) + Poly([1], ring=F5)
++    with pytest.raises(ValueError):
++        Poly([1]) * Poly([1], ring=Z4)
++    with pytest.raises(ValueError):
++        Poly([1], ring=Z4) + F5.one
++
++
++# ---------------- Arithmetic ----------------
++
++def test_integer_arithmetic():
++    p, q = Poly([1, 2]), Poly([1, -2])
++    assert p + q == 2
++    assert p - q == Poly([0, 4])
++    assert p * q == Poly([1, 0, -4])
++    assert -p == Poly([-1, -2])
++    assert p ** 2 == Poly([1, 4, 4])
++    assert p ** 0 == 1
++    assert 3 * p == p * 3 == Poly([3, 6])
++    assert 1 + p == p + 1 == Poly([2, 2])
++    assert 1 - p == Poly([0, -2])
++
++
++def test_integer_arithmetic_against_sympy():
++    sympy = pytest.importorskip("sympy")
++    x = sympy.symbols("x")
++
++    def to_sympy(p):
++        return sympy.Poly(sum((c * x ** d for d, c in p.items()), sympy.Integer(0)), x)
++
++    rng = random.Random(11)
++    for _ in range(100):
++        p, q = _random_poly(ZZ, rng, 6), _random_poly(ZZ, rng, 6)
++        assert to_sympy(p + q) == to_sympy(p) + to_sympy(q)
++        assert to_sympy(p * q) == to_sympy(p) * to_sympy(q)
++        assert to_sympy(p ** 3) == to_sympy(p) ** 3
++        assert to_sympy(p(q)) == to_sympy(p).compose(to_sympy(q))
++
++
++@pytest.mark.parametrize("ring", ALL_RINGS, ids=_ring_id)
++def test_power_is_repeated_multiplication(ring):
++    rng = random.Random(3)
++    for _ in range(20):
++        p = _random_poly(ring, rng, 2)
++        product = p
++        for n in range(1, 6):
++            assert p ** n == product
++            product = product * p
++
++
++def test_power_errors():
++    with pytest.raises(ValueError):
++        Poly([1, 1]) ** -1
++    with pytest.raises(TypeError):
++        Poly([1, 1]) ** 0.5
++    with pytest.raises(ValueError):
++        Poly(["2"], ring=NO_ONE) ** 0
++
++
++def test_degree_can_drop():
++    p = Poly(["0", "2"], ring=Z4)
++    assert (p * p).is_zero()
++    assert Poly(["1", "2"], ring=Z4) ** 2 == Z4.one
++
++
++@pytest.mark.parametrize("ring", ALL_RINGS, ids=_ring_id)
++def test_integer_multiples(ring):
++    rng = random.Random(5)
++    p = _random_poly(ring, rng)
++    total = Poly(ring=ring)
++    for n in range(12):
++        assert n * p == total == p * n
++        assert -n * p == -total
++        total = total + p
++
++
++def test_scalars_keep_their_side():
++    a, b = next((a, b) for a, b in it.product(MATRIX.elements, repeat=2) if a * b != b * a)
++    p = Poly([b, b], ring=MATRIX)
++    assert a * p == Poly([a * b, a * b], ring=MATRIX)
++    assert p * a == Poly([b * a, b * a], ring=MATRIX)
++    assert a.name * p == a * p
++    assert a * p != p * a
++    assert a + p == p + a
++
++
++def test_element_defers_to_unknown_operands():
++    with pytest.raises(TypeError):
++        Z4.one + 1
++    with pytest.raises(TypeError):
++        Z4.one * "1"
++
++
++def test_variables():
++    y = Poly([1, 2], var="y")
++    assert (y + y).var == (y * y).var == (y ** 2).var == (-y).var == "y"
++    assert (y + y).items() == [(0, 2), (1, 4)]
++    assert (Poly([3]) * y).var == "y"
++    assert (y + Poly([3])).var == "y"
++    for operation in (lambda: y + Poly([0, 1]), lambda: y * Poly([0, 1])):
++        with pytest.raises(ValueError):
++            operation()
++
++
++# ---------------- Evaluation and composition ----------------
++
++def test_integer_evaluation():
++    p = Poly([-2, -4, 7, 0, -3])
++    assert p(3) == -194
++    assert p(0) == -2
++    assert Poly()(5) == 0
++    assert Poly({1000: 1})(-1) == 1
++
++
++def test_composition():
++    p, q = Poly([-2, -4, 7]), Poly([1, 2], var="y")
++    r = p(q)
++    assert r.var == "y"
++    assert all(r(n) == p(q(n)) for n in range(-5, 6))
++
++
++@pytest.mark.parametrize("ring", ALL_RINGS, ids=_ring_id)
++def test_evaluation_matches_sum_of_powers(ring):
++    rng = random.Random(13)
++    for _ in range(50):
++        p = _random_poly(ring, rng, 4)
++        r = rng.choice(range(-4, 5) if ring == ZZ else ring.elements)
++        left, right = ring.zero, ring.zero
++        for d, c in p.items():
++            if d == 0:
++                left, right = left + c, right + c
++                continue
++            power = r
++            for _ in range(d - 1):
++                power = power * r
++            left, right = left + c * power, right + power * c
++        assert p(r) == left
++        assert p.evaluate(r, coefficients="right") == right
++
++
++@pytest.mark.parametrize("ring", ALL_RINGS, ids=_ring_id)
++def test_evaluating_a_sum(ring):
++    rng = random.Random(17)
++    for _ in range(50):
++        p, q = _random_poly(ring, rng), _random_poly(ring, rng)
++        r = rng.choice(range(-4, 5) if ring == ZZ else ring.elements)
++        assert (p + q)(r) == p(r) + q(r)
++        if ring.is_commutative:
++            assert (p * q)(r) == p(r) * q(r)
++
++
++def test_evaluating_a_product_over_a_noncommutative_ring():
++    a, b = next((a, b) for a, b in it.product(MATRIX.elements, repeat=2) if a * b != b * a)
++    p, q = Poly.variable(ring=MATRIX), Poly([a], ring=MATRIX)
++    assert (p * q)(b) == a * b
++    assert p(b) * q(b) == b * a
++
++
++def test_evaluate_rejects_bad_side():
++    with pytest.raises(ValueError):
++        Poly([1]).evaluate(1, coefficients="middle")
++
++
++def test_same_function():
++    ring = FinalgRing(generate_algebra_mod_n(2))
++    x = Poly.variable(ring=ring)
++    assert x ** 2 != x
++    assert (x ** 2).same_function(x)
++    assert not x.same_function(x + 1)
++    with pytest.raises(ValueError):
++        Poly([1]).same_function(Poly([1]))
++
++
++# ---------------- repr ----------------
++
++def test_repr():
++    assert repr(Poly([-2, -4, 1])) == "Poly([-2, -4, 1])"
++    assert repr(Poly([1, 2], var="y")) == "Poly([1, 2], var='y')"
++    assert repr(Poly()) == "Poly([])"
++    assert repr(Poly({0: 1, 30: -5})) == "Poly({0: 1, 30: -5})"
++    assert repr(Poly(["1", "2"], ring=Z4)) == "Poly(['1', '2'], ring=FinalgRing(<R4>))"
++
++
++def test_integer_repr_round_trip():
++    rng = random.Random(19)
++    for _ in range(100):
++        p = _random_poly(ZZ, rng, 8)
++        assert eval(repr(p), {"Poly": Poly}) == p
++
++
++def test_top_level_exports():
++    assert finalg.Poly is Poly
++    assert finalg.FinalgRing is FinalgRing

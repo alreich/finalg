@@ -38,10 +38,14 @@ class Element:
         return self._name
 
     def __add__(self, other):
+        if not isinstance(other, Element):
+            return NotImplemented  # Let the other operand try, e.g. a Poly
         elem = self._algebra.op(self._name, other.name)
         return Element(elem, self._algebra)
 
     def __sub__(self, other):
+        if not isinstance(other, Element):
+            return NotImplemented  # Let the other operand try, e.g. a Poly
         if hasattr(self._algebra, 'sub'):
             elem = self._algebra.sub(self._name, other.name)
             return Element(elem, self._algebra)
@@ -55,6 +59,8 @@ class Element:
         return None
 
     def __mul__(self, other):
+        if not isinstance(other, Element):
+            return NotImplemented  # Let the other operand try, e.g. a Poly
         if hasattr(self._algebra, 'mult'):
             elem = self._algebra.mult(self._name, other.name)
             return Element(elem, self._algebra)
@@ -62,6 +68,8 @@ class Element:
             raise ValueError(f"{self._algebra.name} does not support multiplication")
 
     def __truediv__(self, other):
+        if not isinstance(other, Element):
+            return NotImplemented  # Let the other operand try, e.g. a Poly
         if hasattr(self._algebra, 'div'):
             elem = self._algebra.div(self._name, other.name)
             return Element(elem, self._algebra)

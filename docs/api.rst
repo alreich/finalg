@@ -73,6 +73,15 @@ Construction & utilities
 .. automodule:: finalg.group_catalog
    :members:
 
+.. automodule:: finalg.poly.polynomial
+   :members:
+
+.. automodule:: finalg.poly.rings
+   :members:
+
+.. automodule:: finalg.poly.finalg_ring
+   :members:
+
 .. automodule:: finalg.sympy_interop
    :members:
 

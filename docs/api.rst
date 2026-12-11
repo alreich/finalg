@@ -79,6 +79,9 @@ Construction & utilities
 .. automodule:: finalg.poly.rings
    :members:
 
+.. automodule:: finalg.poly.text
+   :members:
+
 .. automodule:: finalg.poly.finalg_ring
    :members:
 

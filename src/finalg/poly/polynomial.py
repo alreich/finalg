@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from numbers import Integral
 
 from finalg.poly.rings import CoefficientRing, infer_ring
+from finalg.poly.text import format_terms, latex_terms, parse_terms
 
 
 class Poly:
@@ -19,13 +20,16 @@ class Poly:
 
     Parameters
     ----------
-    coeffs : iterable or mapping
+    coeffs : iterable, mapping or str
         Either the coefficients in ascending order of degree, [a0, a1, a2, ...],
-        or a mapping {degree: coefficient}.
+        a mapping {degree: coefficient}, or text such as "-2 - 4*x + x^2" in the
+        format that str(p) writes (see finalg.poly.text).  Text is parsed over
+        ring, which is the integers if omitted.
     ring : CoefficientRing, optional
         If omitted, it is inferred from the coefficients.
     var : str, optional
-        The name of the variable.
+        The name of the variable, "x" by default.  When parsing text, the
+        default is the variable that the text uses, if it is a single letter.
 
     Scalars in arithmetic
     ---------------------
@@ -39,19 +43,28 @@ class Poly:
 
     __iter__ = None  # Otherwise p[n] would make iteration over p run forever
 
-    def __init__(self, coeffs=(), ring: CoefficientRing = None, var: str = "x"):
+    def __init__(self, coeffs=(), ring: CoefficientRing = None, var: str = None):
         if isinstance(coeffs, str):
-            raise TypeError("coeffs must be a list or a dict; polynomial strings "
-                            "are not parsed yet")
-        if isinstance(coeffs, Mapping):
-            pairs = list(coeffs.items())
+            if ring is None:
+                ring = infer_ring(())
+            if var is not None and ring.reserves(var):
+                raise ValueError(f"{var!r} cannot be the variable, because it is already "
+                                 f"a symbol of {ring!r}")
+            terms, found = parse_terms(coeffs, ring, var)
+            pairs = list(terms.items())
+            var = found if var is None else var
         else:
-            pairs = list(enumerate(coeffs))
-        for degree, _ in pairs:
-            if not isinstance(degree, Integral) or degree < 0:
-                raise ValueError(f"A degree must be a non-negative integer, not {degree!r}")
-        if ring is None:
-            ring = infer_ring(c for _, c in pairs)
+            if isinstance(coeffs, Mapping):
+                pairs = list(coeffs.items())
+            else:
+                pairs = list(enumerate(coeffs))
+            for degree, _ in pairs:
+                if not isinstance(degree, Integral) or degree < 0:
+                    raise ValueError(f"A degree must be a non-negative integer, not {degree!r}")
+            if ring is None:
+                ring = infer_ring(c for _, c in pairs)
+        if var is None:
+            var = "x"
         if not isinstance(var, str) or not var.isidentifier():
             raise ValueError(f"The variable name must be an identifier, not {var!r}")
         if ring.reserves(var):
@@ -72,6 +85,17 @@ class Poly:
         result = object.__new__(Poly)
         result._set(terms, self._ring, self._var if var is None else var)
         return result
+
+    @classmethod
+    def parse(cls, text: str, ring: CoefficientRing = None, var: str = None):
+        """The polynomial written as text, e.g. Poly.parse("a1 + x + a3*x^2", ring=r).
+
+        This is the same as Poly(text, ring, var); see the class documentation and
+        finalg.poly.text for the format.  Raises ValueError if text is not a
+        polynomial over ring."""
+        if not isinstance(text, str):
+            raise TypeError(f"Expected a str, not {type(text).__name__}")
+        return cls(text, ring=ring, var=var)
 
     @classmethod
     def monomial(cls, coeff, degree: int, ring: CoefficientRing = None, var: str = "x"):
@@ -305,6 +329,19 @@ class Poly:
         return self.evaluate(x)
 
     # ---------------- Representation ----------------
+
+    def __str__(self):
+        """Terms in ascending degree, with an explicit '*', e.g. -2 - 4*x + x^2.
+        Poly(str(p), ring=p.ring, var=p.var) == p, and the var can be left out if
+        it is one letter."""
+        return format_terms(self.items(), self._ring, self._var)
+
+    def latex(self) -> str:
+        """LaTeX for the polynomial, without surrounding dollar signs."""
+        return latex_terms(self.items(), self._ring, self._var)
+
+    def _repr_latex_(self):
+        return f"${self.latex()}$"  # Used by Jupyter to display a polynomial
 
     def __repr__(self):
         literal = self._ring.literal

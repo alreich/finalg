@@ -5,6 +5,10 @@
 >>> p = Poly([-2, -4, 1])                          # integer coefficients
 >>> p * p
 Poly([4, 16, 12, -8, 1])
+>>> print(p)                                      # text, written and parsed
+-2 - 4*x + x^2
+>>> Poly("-2 - 4*x + x^2") == p
+True
 >>> z4 = FinalgRing(generate_algebra_mod_n(4))     # coefficients in a finalg ring
 >>> q = Poly(['1', '2'], ring=z4)
 >>> q ** 2                                         # 2 is a zero divisor in Z4

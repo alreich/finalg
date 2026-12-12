@@ -73,6 +73,20 @@ def _quaternion_coordinates(text: str) -> list:
     return coordinates
 
 
+def _check_shape(text: str) -> None:
+    """Reject malformed element text, whatever the installed hyprat accepts.
+
+    Older hyprat versions silently repaired some malformed text ('1 2j' read as
+    12j, '1+' as 1, '1++2j' as 1+2j).  White space is allowed only at the ends,
+    just inside the outer parentheses, and around + - and / (tidy() has already
+    removed it there); every sign must be followed by a number or a unit.
+    """
+    body = text[1:-1].strip() if text.startswith("(") and text.endswith(")") else text
+    if not body or re.search(r"\s", body) or re.search(r"[+-]\s*$", body) or re.search(r"[+-]\s*[+-]", body):
+        raise ValueError(f"{text!r} is not a well-formed element: white space is only "
+                         "allowed around +, - and /, and every sign needs a number or unit after it")
+
+
 class _HyprationalRing(CoefficientRing):
     """What HyRing and HuRing have in common."""
 
@@ -96,6 +110,7 @@ class _HyprationalRing(CoefficientRing):
 
     def parse(self, text: str):
         text = tidy(text)
+        _check_shape(text)
         try:
             return self._parse("(" + text + ")")
         except (ValueError, TypeError, ZeroDivisionError):

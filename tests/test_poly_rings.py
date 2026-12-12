@@ -410,6 +410,39 @@ def test_hy_axioms_and_round_trips():
     _check_ring(HU, lambda rng: Hu.from_doubled(*[2 * rng.randint(-3, 3) + 1 for _ in range(4)]))
 
 
+MALFORMED = ["1 2j", "1 2", "3 j", "k L", "1+", "+", "-", "--1", "1++2j", "1+-2j", "()", "( )", "(1 2j)", "(1+)"]
+
+
+@needs_hyprat
+@pytest.mark.parametrize("ring", [HyRing((-1,)), HyRing((1,)), HyRing((-1, -1)), HyRing((1, -1)), HU])
+def test_hy_rings_reject_malformed_element_text(ring):
+    for text in MALFORMED:
+        with pytest.raises(ValueError):
+            ring.parse(text)
+        with pytest.raises(ValueError):
+            Poly(text, ring=ring)
+
+
+@needs_hyprat
+def test_hy_rings_accept_ordinary_spacing():
+    complex_numbers, quaternions = HyRing((-1,)), HyRing((-1, -1))
+    for text in ["1 + 2j", " 1 - j ", "-j", "1/2 + 3/4j", "1 / 2"]:
+        assert complex_numbers.parse(text) == complex_numbers.parse(text.replace(" ", "")), text
+    for text in ["1 + 2i + 3j + 4k", "-k", "1/2 - j"]:
+        assert quaternions.parse(text) == quaternions.parse(text.replace(" ", "")), text
+    assert HU.parse("1 + i") == HU.parse("1+i")
+    assert Poly("(1 + 2j)*x", ring=complex_numbers) == Poly("(1+2j)*x", ring=complex_numbers)
+    assert Poly("(1 + 2j) + (3 - j)*x", ring=complex_numbers) == Poly("(1+2j) + (3-j)*x", ring=complex_numbers)
+
+
+@needs_hyprat
+def test_poly_text_with_malformed_hy_coefficient_is_rejected():
+    for ring in (HyRing((-1,)), HyRing((-1, -1)), HU):
+        for text in ["(1 2j)", "(1+)*x", "(--1)", "(3 j)*x^2"]:
+            with pytest.raises(ValueError):
+                Poly(text, ring=ring)
+
+
 @needs_hyprat
 def test_hurwitz_polynomials_pickle_and_copy():
     import copy

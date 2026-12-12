@@ -109,6 +109,10 @@ class _HyprationalRing(CoefficientRing):
                 return
 
     def parse(self, text: str):
+        if re.search(r"\d[eE](\s+[+-]|[+-]\s)", text):
+            # tidy() would close the gap and make an exponent of it: '1e - 3j'
+            raise ValueError(f"{text!r} is not an element of {self!r}: white space "
+                             "is not allowed inside an exponent")
         text = tidy(text)
         _check_shape(text)
         try:

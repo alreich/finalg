@@ -425,6 +425,32 @@ def test_hy_rings_reject_malformed_element_text(signs):
 
 
 @needs_hyprat
+def test_hy_rings_do_not_close_up_white_space_inside_an_exponent():
+    # '1e - 3' must not become the number 1e-3; exponents need hyprat >= the version
+    # whose Hy.parse reads them, so only the rejection is tested for every version
+    for ring in (HyRing((-1,)), HyRing((-1, -1)), HU):
+        for text in ["1e - 3", "1e- 3j", "1e -3", "2E + 1j", "1 + 2e - 1j"]:
+            with pytest.raises(ValueError):
+                ring.parse(text)
+            with pytest.raises(ValueError):
+                Poly(f"({text})*x", ring=ring)
+
+
+@needs_hyprat
+def test_complex_ring_reads_exponents_when_hyprat_does():
+    Hy = _hy().Hy
+    try:
+        reads_exponents = Hy.parse("1e3") == 1000      # Older versions: e3, or an error
+    except ValueError:
+        reads_exponents = False
+    if not reads_exponents:
+        pytest.skip("this hyprat does not read exponent notation")
+    ring = HyRing((-1,))
+    assert ring.parse("1.5e-3+2e1j") == Hy("3/2000", "20")
+    assert Poly("(1e3)*x + (2e-1j)", ring=ring) == Poly([Hy(0, F(1, 5)), Hy(1000, 0)], ring=ring)
+
+
+@needs_hyprat
 def test_hy_rings_accept_ordinary_spacing():
     complex_numbers, quaternions = HyRing((-1,)), HyRing((-1, -1))
     for text in ["1 + 2j", " 1 - j ", "-j", "1/2 + 3/4j", "1 / 2"]:

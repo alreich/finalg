@@ -9,7 +9,8 @@ This module does not depend on the rest of finalg.
 
 import re
 from abc import ABC, abstractmethod
-from numbers import Integral
+from fractions import Fraction
+from numbers import Integral, Rational, Real
 
 _CLOSERS = {"(": ")", "[": "]", "{": "}"}
 
@@ -32,6 +33,13 @@ def _is_atom(text: str) -> bool:
             if not stack:
                 return i == len(text) - 1
     return False
+
+
+def tidy(text: str) -> str:
+    """text without the white space at its ends or around '+', '-' and '/', so
+    that ( 1 + 2j ) can be read as (1+2j).  Other white space is kept, because it
+    separates things (1 2 is not 12)."""
+    return re.sub(r"\s*([+\-/])\s*", r"\1", text.strip())
 
 
 _LATEX_ESCAPES = {"{": r"\{", "}": r"\}", "_": r"\_", "#": r"\#", "%": r"\%", "&": r"\&",
@@ -108,6 +116,19 @@ class CoefficientRing(ABC):
         be used as the name of a polynomial's variable."""
         return False
 
+    def contains(self, other: "CoefficientRing") -> bool:
+        """True if every element of the ring other is also an element of this ring,
+        so that coefficients from both can be mixed in one polynomial.  Used to
+        infer the ring of a list of coefficients, e.g. Gaussian integers together
+        with Gaussian rationals."""
+        return self == other
+
+    def join(self, other: "CoefficientRing"):
+        """A ring that contains both this ring and other, or None if this ring does
+        not know of one.  Used to infer the ring of mixed coefficients, e.g. the
+        Gaussian integers together with fractions."""
+        return None
+
     # ---------------- Text ----------------
     #
     # The defaults below suit a finite ring whose elements print as their names.
@@ -176,6 +197,15 @@ class CoefficientRing(ABC):
             return text
         return r"\mathrm{" + "".join(_LATEX_ESCAPES.get(ch, ch) for ch in text) + "}"
 
+    def latex_needs_parentheses(self, a) -> bool:
+        """True if latex(a) must be put in parentheses next to the variable."""
+        return self.needs_parentheses(self.format(a))
+
+    def latex_times(self, a) -> str:
+        """What goes between latex(a) and the variable: nothing for a number, as
+        in 4x, and otherwise an explicit dot."""
+        return "" if self.latex(a).isdigit() else r"\cdot "
+
 
 class IntegerRing(CoefficientRing):
     """The ring of integers, using Python's int."""
@@ -219,8 +249,9 @@ class IntegerRing(CoefficientRing):
             yield int(match.group()), match.end()
 
     def parse(self, text: str) -> int:
-        if re.fullmatch(r"[+-]?\d+", text.strip()):
-            return int(text)
+        compact = tidy(text)
+        if re.fullmatch(r"[+-]?\d+", compact):
+            return int(compact)
         raise ValueError(f"{text!r} is not an integer")
 
     def latex(self, a: int) -> str:
@@ -240,6 +271,194 @@ class IntegerRing(CoefficientRing):
 
 ZZ = IntegerRing()
 
+
+class RationalRing(CoefficientRing):
+    """The field of rational numbers, using fractions.Fraction.
+
+    An int is accepted wherever a coefficient is expected.  A float is not,
+    because turning it into a fraction would expose its binary rounding; convert
+    it yourself with Fraction(x).limit_denominator() or Fraction(x) if you mean it.
+    """
+
+    @property
+    def zero(self) -> Fraction:
+        return Fraction(0)
+
+    @property
+    def one(self) -> Fraction:
+        return Fraction(1)
+
+    @property
+    def is_commutative(self) -> bool:
+        return True
+
+    def is_element(self, value) -> bool:
+        return isinstance(value, Fraction)
+
+    def coerce(self, value) -> Fraction:
+        if isinstance(value, Fraction):
+            return value
+        if isinstance(value, Rational):  # int and other exact rational types
+            return Fraction(value.numerator, value.denominator)
+        if isinstance(value, float):
+            raise TypeError(f"Not a rational number: {value!r} (convert a float with "
+                            f"Fraction(x) first)")
+        raise TypeError(f"Not a rational number: {value!r}")
+
+    def int_multiple(self, n: int, a: Fraction) -> Fraction:
+        return n * a
+
+    @property
+    def is_signed(self) -> bool:
+        return True
+
+    def is_negative(self, a: Fraction) -> bool:
+        return a < 0
+
+    def format(self, a: Fraction) -> str:
+        return str(a)
+
+    def scan(self, text: str, pos: int):
+        match = _RATIONAL.match(text, pos)
+        if match:
+            yield self.parse(match.group()), match.end()
+
+    def parse(self, text: str) -> Fraction:
+        compact = tidy(text)
+        if _RATIONAL_SIGNED.fullmatch(compact):
+            try:
+                return Fraction(compact)
+            except ZeroDivisionError:
+                raise ValueError(f"{text!r} has a zero denominator") from None
+        raise ValueError(f"{text!r} is not a rational number")
+
+    def latex(self, a: Fraction) -> str:
+        sign = "-" if a < 0 else ""
+        a = abs(a)
+        return sign + (str(a.numerator) if a.denominator == 1 else
+                       f"\\frac{{{a.numerator}}}{{{a.denominator}}}")
+
+    def latex_needs_parentheses(self, a: Fraction) -> bool:
+        return False
+
+    def latex_times(self, a: Fraction) -> str:
+        return ""
+
+    def contains(self, other) -> bool:
+        return isinstance(other, (RationalRing, IntegerRing))
+
+    def __eq__(self, other):
+        if isinstance(other, RationalRing):
+            return True
+        return NotImplemented
+
+    def __hash__(self):
+        return hash(RationalRing)
+
+    def __repr__(self):
+        return "QQ"
+
+
+QQ = RationalRing()
+
+
+class FloatRing(CoefficientRing):
+    """Floating-point numbers, using Python's float.
+
+    This is not exactly a ring, because floating-point arithmetic rounds: the
+    ring axioms and p == q * d + r hold only up to rounding error, and equality
+    of polynomials compares coefficients exactly.  An int is accepted wherever a
+    coefficient is expected.  Not-a-number and infinity are not accepted.
+    """
+
+    @property
+    def zero(self) -> float:
+        return 0.0
+
+    @property
+    def one(self) -> float:
+        return 1.0
+
+    @property
+    def is_commutative(self) -> bool:
+        return True
+
+    def is_element(self, value) -> bool:
+        return isinstance(value, float)
+
+    def coerce(self, value) -> float:
+        exact = isinstance(value, Integral)
+        if exact or (isinstance(value, Real) and not isinstance(value, Rational)):
+            try:
+                result = float(value)
+            except OverflowError:
+                raise ValueError(f"{value!r} is too large for a float") from None
+            if result != result or result in (float("inf"), float("-inf")):
+                raise ValueError(f"{value!r} is not a finite number")
+            return result
+        raise TypeError(f"Not a float: {value!r}" + (
+            " (convert a Fraction with float(x) first)" if isinstance(value, Rational) else ""))
+
+    def int_multiple(self, n: int, a: float) -> float:
+        return n * a
+
+    @property
+    def is_signed(self) -> bool:
+        return True
+
+    def is_negative(self, a: float) -> bool:
+        return a < 0
+
+    def format(self, a: float) -> str:
+        return repr(float(a))  # The shortest text that reads back as the same float
+
+    def scan(self, text: str, pos: int):
+        match = _FLOAT.match(text, pos)
+        if match:
+            yield float(match.group()), match.end()
+
+    def parse(self, text: str) -> float:
+        compact = tidy(text)
+        if _FLOAT_SIGNED.fullmatch(compact):
+            result = float(compact)
+            if result - result == 0:  # False for infinity (and nan)
+                return result
+        raise ValueError(f"{text!r} is not a finite decimal number")
+
+    def needs_parentheses(self, text: str) -> bool:
+        return False  # 1.5 and 1e-05 are written as they are; a sign is not part of text
+
+    def latex(self, a: float) -> str:
+        text = repr(float(a))
+        mantissa, e, exponent = text.partition("e")
+        return mantissa if not e else f"{mantissa}\\times 10^{{{int(exponent)}}}"
+
+    def latex_times(self, a: float) -> str:
+        return ""
+
+    def latex_needs_parentheses(self, a: float) -> bool:
+        return False
+
+    def __eq__(self, other):
+        if isinstance(other, FloatRing):
+            return True
+        return NotImplemented
+
+    def __hash__(self):
+        return hash(FloatRing)
+
+    def __repr__(self):
+        return "RR"
+
+
+RR = FloatRing()
+
+_RATIONAL = re.compile(r"\d+(?:/\d+)?")
+_RATIONAL_SIGNED = re.compile(r"[+-]?\d+(?:/\d+)?")
+_FLOAT_BODY = r"(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?"
+_FLOAT = re.compile(_FLOAT_BODY)
+_FLOAT_SIGNED = re.compile(r"[+-]?" + _FLOAT_BODY)
+
 # Functions that take a value and return its ring, or None if they don't recognize it.
 _inferences = []
 
@@ -251,21 +470,51 @@ def register_inference(function):
     return function
 
 
+@register_inference
+def _infer_builtin(value):
+    if isinstance(value, Fraction):
+        return QQ
+    if isinstance(value, float):
+        return RR
+    return None
+
+
 def infer_ring(values) -> CoefficientRing:
     """Return the ring that the coefficients in values belong to.
 
     Integers fit into every ring, so any other recognized element decides the
-    ring.  If there are only integers (or nothing), the ring is ZZ.
+    ring.  If there are only integers (or nothing), the ring is ZZ.  If the
+    coefficients come from several rings, one of them must contain all the
+    others (see CoefficientRing.contains), as the Gaussian rationals contain the
+    Gaussian integers; otherwise a TypeError is raised.
     """
-    unrecognized = []
+    rings = []
     for value in values:
         if isinstance(value, Integral):
             continue
         for inference in _inferences:
             ring = inference(value)
             if ring is not None:
+                if ring not in rings:
+                    rings.append(ring)
+                break
+        else:
+            raise TypeError(f"Cannot infer a ring from {value!r}; use the ring argument")
+    if not rings:
+        return ZZ
+    while True:
+        for ring in rings:
+            if all(ring.contains(other) for other in rings):
                 return ring
-        unrecognized.append(value)
-    if unrecognized:
-        raise TypeError(f"Cannot infer a ring from {unrecognized[0]!r}; use the ring argument")
-    return ZZ
+        for a in rings:  # No ring contains the others, so look for a bigger one
+            for b in rings:
+                joined = None if a is b else a.join(b) or b.join(a)
+                if joined is not None:
+                    rings = [r for r in rings if r is not a and r is not b] + [joined]
+                    break
+            else:
+                continue
+            break
+        else:
+            raise TypeError("The coefficients belong to different rings: "
+                            + ", ".join(repr(ring) for ring in rings))

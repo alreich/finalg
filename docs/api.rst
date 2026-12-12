@@ -85,6 +85,12 @@ Construction & utilities
 .. automodule:: finalg.poly.finalg_ring
    :members:
 
+.. automodule:: finalg.poly.gint_rings
+   :members:
+
+.. automodule:: finalg.poly.hyprat_rings
+   :members:
+
 .. automodule:: finalg.sympy_interop
    :members:
 

@@ -1,0 +1,1375 @@
+From c3d2896e250da0c119a131169f8f016744373cff Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 18:57:51 -0600
+Subject: [PATCH] poly: rings for Fraction, float, gint and hyprat (phase 3)
+
+Add QQ (fractions.Fraction) and RR (float) to finalg.poly.rings, and
+adapters for the optional packages gint (ZI for Zi, QI for Qi) and hyprat
+(HyRing(signs) for rank 1 and 2 Hy numbers, HU for Hurwitz integers Hu).
+gint and hyprat are imported only when a ring is used.
+
+CoefficientRing gains contains() and join(), used by infer_ring to resolve
+mixed coefficients (Zi with Fraction gives QI, Hu with Fraction gives the
+rational quaternions), and latex_needs_parentheses()/latex_times().
+Add a CI job that runs the polynomial tests with gint and hyprat installed.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015eYY1Zc74ZZs9rgZCSgGMh
+---
+ .github/workflows/ci.yml        |  16 ++
+ docs/api.rst                    |   6 +
+ src/finalg/poly/__init__.py     |  12 +-
+ src/finalg/poly/gint_rings.py   | 193 +++++++++++++++
+ src/finalg/poly/hyprat_rings.py | 285 ++++++++++++++++++++++
+ src/finalg/poly/rings.py        | 267 +++++++++++++++++++-
+ src/finalg/poly/text.py         |   7 +-
+ tests/test_poly.py              |   2 +-
+ tests/test_poly_rings.py        | 418 ++++++++++++++++++++++++++++++++
+ 9 files changed, 1188 insertions(+), 18 deletions(-)
+ create mode 100644 src/finalg/poly/gint_rings.py
+ create mode 100644 src/finalg/poly/hyprat_rings.py
+ create mode 100644 tests/test_poly_rings.py
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index c184092..0234350 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -13,3 +13,19 @@ jobs:
+           python-version: ${{ matrix.python-version }}
+       - run: pip install -e .[test]
+       - run: pytest tests/
++  test-optional-packages:
++    # The polynomial rings for gint (Zi, Qi) and hyprat (Hy, Hu) are tested only when
++    # those packages are installed.  They are installed from GitHub, because the name
++    # gint on PyPI belongs to an unrelated package.
++    runs-on: ubuntu-latest
++    strategy:
++      matrix:
++        python-version: ["3.10", "3.13"]
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-python@v5
++        with:
++          python-version: ${{ matrix.python-version }}
++      - run: pip install -e .[test]
++      - run: pip install "git+https://github.com/alreich/gaussian-integers" "git+https://github.com/alreich/hyper_rationals"
++      - run: pytest tests/test_poly.py tests/test_poly_text.py tests/test_poly_rings.py -rs
+diff --git a/docs/api.rst b/docs/api.rst
+index ca034e5..6e7c1cd 100644
+--- a/docs/api.rst
++++ b/docs/api.rst
+@@ -85,6 +85,12 @@ Construction & utilities
+ .. automodule:: finalg.poly.finalg_ring
+    :members:
+ 
++.. automodule:: finalg.poly.gint_rings
++   :members:
++
++.. automodule:: finalg.poly.hyprat_rings
++   :members:
++
+ .. automodule:: finalg.sympy_interop
+    :members:
+ 
+diff --git a/src/finalg/poly/__init__.py b/src/finalg/poly/__init__.py
+index bf68916..da9a7d4 100644
+--- a/src/finalg/poly/__init__.py
++++ b/src/finalg/poly/__init__.py
+@@ -15,10 +15,16 @@ True
+ Poly(['1'], ring=FinalgRing(<R4>))
+ """
+ 
+-from finalg.poly.rings import CoefficientRing, IntegerRing, ZZ, infer_ring, register_inference
++from finalg.poly.rings import (CoefficientRing, IntegerRing, RationalRing, FloatRing, ZZ, QQ, RR,
++                               infer_ring, register_inference)
+ from finalg.poly.polynomial import Poly
+ # Importing this module also registers the inference of finalg rings
+ from finalg.poly.finalg_ring import FinalgRing
++# The rings of the optional packages gint and hyprat.  Importing these modules does not
++# import gint or hyprat, which are imported only when such a ring is used.
++from finalg.poly.gint_rings import ZiRing, QiRing, ZI, QI
++from finalg.poly.hyprat_rings import HyRing, HuRing, HU
+ 
+-__all__ = ["Poly", "CoefficientRing", "IntegerRing", "ZZ", "FinalgRing", "infer_ring",
+-           "register_inference"]
++__all__ = ["Poly", "CoefficientRing", "IntegerRing", "RationalRing", "FloatRing", "ZZ", "QQ",
++           "RR", "FinalgRing", "ZiRing", "QiRing", "ZI", "QI", "HyRing", "HuRing", "HU",
++           "infer_ring", "register_inference"]
+diff --git a/src/finalg/poly/gint_rings.py b/src/finalg/poly/gint_rings.py
+new file mode 100644
+index 0000000..f252d6d
+--- /dev/null
++++ b/src/finalg/poly/gint_rings.py
+@@ -0,0 +1,193 @@
++"""Coefficient rings for the Gaussian integers (Zi) and Gaussian rationals (Qi)
++of the optional package gint, https://github.com/alreich/gaussian-integers.
++
++finalg does not depend on gint.  gint is imported only when one of these rings is
++used, and a polynomial whose coefficients are Zi or Qi objects finds its ring
++without importing anything that is not already imported.
++
++Text format: an element prints as gint prints it, (1+2j) or (1/2+3/4j), with the
++unit symbol that gint is set to use.  The element 3j is written (3j) in a
++polynomial, a real element without parentheses, and a negative real in
++parentheses, as in (-3)*x.  The unit symbol cannot be the name of the variable.
++"""
++
++import re
++from fractions import Fraction
++from numbers import Integral, Rational
++
++from finalg.poly.rings import CoefficientRing, IntegerRing, RationalRing, register_inference, tidy
++
++_RATIONAL = re.compile(r"\d+(?:/\d+)?")
++_INTEGER = re.compile(r"\d+")
++_FRACTION = re.compile(r"(\d+)/(\d+)")
++
++
++def _gint():
++    """The gint package, imported on first use."""
++    try:
++        import gint
++    except ImportError as error:
++        raise ImportError("Polynomials over Gaussian integers need the gint package, "
++                          "https://github.com/alreich/gaussian-integers") from error
++    if not hasattr(gint, "Zi"):
++        raise ImportError("The installed package named gint is not the Gaussian-integer "
++                          "package https://github.com/alreich/gaussian-integers (the name "
++                          "is shared with an unrelated package on PyPI)")
++    return gint
++
++
++class _GaussianRing(CoefficientRing):
++    """What the Gaussian integers and the Gaussian rationals have in common."""
++
++    @property
++    def zero(self):
++        return _gint().Zi(0)
++
++    @property
++    def one(self):
++        return _gint().Zi(1)
++
++    @property
++    def is_commutative(self) -> bool:
++        return True
++
++    def int_multiple(self, n: int, a):
++        return a * n
++
++    def reserves(self, symbol: str) -> bool:
++        return symbol == _gint().Zi.get_unit_symbol()
++
++    def format(self, a) -> str:
++        return str(a)
++
++    def needs_parentheses(self, text: str) -> bool:
++        # (1+2j) already has them, and 3 needs none, but 3j, -3 and 1/2 do
++        return not (text.isdigit() or (text.startswith("(") and text.endswith(")")))
++
++    def _construct(self, text: str):
++        """Zi(text) or Qi(text), as the ring requires."""
++        raise NotImplementedError
++
++    def parse(self, text: str):
++        compact = tidy(text)
++        try:
++            return self._construct(compact)
++        except (ValueError, TypeError, ZeroDivisionError):
++            raise ValueError(f"{text!r} is not an element of {self!r}") from None
++
++    def latex(self, a) -> str:
++        text = self.format(a)
++        if text.startswith("("):
++            text = text[1:-1]
++        return _FRACTION.sub(r"\\frac{\1}{\2}", text)
++
++    def latex_needs_parentheses(self, a) -> bool:
++        text = self.format(a)
++        return not (text.isdigit() or _RATIONAL.fullmatch(text))
++
++    def latex_times(self, a) -> str:
++        return ""
++
++    def __eq__(self, other):
++        if type(other) is type(self):
++            return True
++        return NotImplemented
++
++    def __hash__(self):
++        return hash(type(self))
++
++
++class ZiRing(_GaussianRing):
++    """The Gaussian integers, as gint.Zi objects.
++
++    An int is accepted wherever a coefficient is expected.
++    """
++
++    def is_element(self, value) -> bool:
++        return isinstance(value, _gint().Zi)
++
++    def coerce(self, value):
++        gint = _gint()
++        if isinstance(value, gint.Zi):
++            return value
++        if isinstance(value, gint.Qi):  # A Qi that is a Gaussian integer is a Zi already
++            raise ValueError(f"{value} is not a Gaussian integer")
++        if isinstance(value, Integral):
++            return gint.Zi(int(value))
++        raise TypeError(f"Cannot convert {type(value).__name__} to a Gaussian integer")
++
++    def scan(self, text: str, pos: int):
++        match = _INTEGER.match(text, pos)
++        if match:
++            yield _gint().Zi(int(match.group())), match.end()
++
++    def _construct(self, text: str):
++        return _gint().Zi(text)
++
++    def contains(self, other) -> bool:
++        return isinstance(other, (ZiRing, IntegerRing))
++
++    def join(self, other):
++        return QI if isinstance(other, RationalRing) else None
++
++    def __repr__(self):
++        return "ZI"
++
++
++class QiRing(_GaussianRing):
++    """The Gaussian rationals, as gint.Qi objects.
++
++    gint turns a Qi whose parts are integers into a Zi, so the elements of this
++    ring are both Zi and Qi objects.  An int, a Fraction or a Zi is accepted
++    wherever a coefficient is expected.
++    """
++
++    def is_element(self, value) -> bool:
++        gint = _gint()
++        return isinstance(value, (gint.Zi, gint.Qi))
++
++    def coerce(self, value):
++        gint = _gint()
++        if isinstance(value, (gint.Zi, gint.Qi)):
++            return value
++        if isinstance(value, Integral):
++            return gint.Zi(int(value))
++        if isinstance(value, Rational):
++            return gint.Qi(Fraction(value.numerator, value.denominator), 0)
++        raise TypeError(f"Cannot convert {type(value).__name__} to a Gaussian rational")
++
++    def format(self, a) -> str:
++        return str(a.real) if a.imag == 0 else str(a)  # 1/2, not (1/2+0j)
++
++    def scan(self, text: str, pos: int):
++        match = _RATIONAL.match(text, pos)
++        if match:
++            try:
++                yield self.coerce(Fraction(match.group())), match.end()
++            except ZeroDivisionError:
++                return
++
++    def _construct(self, text: str):
++        return _gint().Qi(text)
++
++    def contains(self, other) -> bool:
++        return isinstance(other, (ZiRing, QiRing, RationalRing, IntegerRing))
++
++    def __repr__(self):
++        return "QI"
++
++
++ZI = ZiRing()
++QI = QiRing()
++
++
++@register_inference
++def _infer_gint(value):
++    if type(value).__module__.split(".")[0] != "gint":
++        return None
++    gint = _gint()
++    if isinstance(value, gint.Qi):
++        return QI
++    if isinstance(value, gint.Zi):
++        return ZI
++    return None
+diff --git a/src/finalg/poly/hyprat_rings.py b/src/finalg/poly/hyprat_rings.py
+new file mode 100644
+index 0000000..1ba301d
+--- /dev/null
++++ b/src/finalg/poly/hyprat_rings.py
+@@ -0,0 +1,285 @@
++"""Coefficient rings for the hypercomplex numbers of the optional package hyprat,
++https://github.com/alreich/hyper_rationals.
++
++finalg does not depend on hyprat.  hyprat is imported only when one of these rings
++is used, and a polynomial whose coefficients are Hy or Hu objects finds its ring
++without importing anything that is not already imported.
++
++HyRing(signs)
++    The Hy numbers of one rank and one signature.  signs has one entry per
++    doubling level, lowest level first, as in hyprat: (-1,) is the complex
++    numbers over Q, (1,) the split-complex numbers, (-1, -1) the quaternions
++    and (1, -1) a split-quaternion algebra.  Only ranks 1 and 2 are allowed,
++    because a coefficient ring must be associative and the octonions and the
++    higher Cayley-Dickson algebras are not.
++
++HuRing, the instance HU
++    The Hurwitz integers, as hyprat.Hu objects.
++
++Text format: an element is written as hyprat writes it, always in parentheses,
++(1+2i+3j+4k), so a polynomial reads (1+2i)*x + (3j)*x^2.  A plain integer or
++fraction without parentheses is also accepted when parsing.  Rings that are not
++signed join their terms with '+', so a negative coefficient is written (-1).
++The names i, j and k, as far as the ring has them, cannot be the variable.
++
++hyprat's Hy objects cannot yet be pickled or copied (hyprat 0.2.0), so neither
++can polynomials over HyRing.
++"""
++
++import re
++from fractions import Fraction
++from numbers import Integral, Rational
++
++from finalg.poly.rings import CoefficientRing, IntegerRing, RationalRing, register_inference, tidy
++
++_RATIONAL = re.compile(r"\d+(?:/\d+)?")
++_FRACTION = re.compile(r"(\d+)/(\d+)")
++
++
++def _hyprat():
++    """The hyprat package, imported on first use."""
++    try:
++        import hyprat
++    except ImportError as error:
++        raise ImportError("Polynomials over hypercomplex numbers need the hyprat "
++                          "package, https://github.com/alreich/hyper_rationals") from error
++    return hyprat
++
++
++def _unit_names(rank: int) -> frozenset:
++    return frozenset({1: ("j",), 2: ("i", "j", "k")}[rank])
++
++
++_QUATERNION_TERM = re.compile(r"([+-]?)(\d+(?:/\d+)?)?([ijk]?)")
++
++
++def _quaternion_coordinates(text: str) -> list:
++    """The four rational coordinates of text such as (1/2-3i+j-2k)."""
++    if not (text.startswith("(") and text.endswith(")")) or len(text) < 3:
++        raise ValueError(f"Not a quaternion: {text!r}")
++    body = text[1:-1]
++    coordinates = [Fraction(0)] * 4
++    position = 0
++    while position < len(body):
++        match = _QUATERNION_TERM.match(body, position)
++        sign, number, unit = match.groups()
++        if match.end() == position or (not number and not unit):
++            raise ValueError(f"Not a quaternion: {text!r}")
++        if position > 0 and not sign:
++            raise ValueError(f"Not a quaternion: {text!r}")
++        value = Fraction(number) if number else Fraction(1)
++        coordinates["1ijk".index(unit or "1")] += -value if sign == "-" else value
++        position = match.end()
++    return coordinates
++
++
++class _HyprationalRing(CoefficientRing):
++    """What HyRing and HuRing have in common."""
++
++    @property
++    def is_commutative(self) -> bool:
++        return False
++
++    def format(self, a) -> str:
++        return str(a)  # Always (...)
++
++    def needs_parentheses(self, text: str) -> bool:
++        return not (text.startswith("(") and text.endswith(")"))
++
++    def scan(self, text: str, pos: int):
++        match = _RATIONAL.match(text, pos)
++        if match:
++            try:
++                yield self.coerce(Fraction(match.group())), match.end()
++            except (ZeroDivisionError, TypeError, ValueError):
++                return
++
++    def parse(self, text: str):
++        text = tidy(text)
++        try:
++            return self._parse("(" + text + ")")
++        except (ValueError, TypeError, ZeroDivisionError):
++            raise ValueError(f"{text!r} is not an element of {self!r}") from None
++
++    def _parse(self, text: str):
++        raise NotImplementedError
++
++    def latex(self, a) -> str:
++        return self._hy(a).latex()
++
++    def _hy(self, a):
++        return a
++
++    def latex_needs_parentheses(self, a) -> bool:
++        return not self.latex(a).isdigit()
++
++    def latex_times(self, a) -> str:
++        return ""
++
++
++class HyRing(_HyprationalRing):
++    """The Hy numbers of the signature signs, of rank 1 or 2 (see the module)."""
++
++    def __init__(self, signs):
++        signs = tuple(Fraction(s) for s in signs)
++        if len(signs) not in (1, 2) or any(s == 0 for s in signs):
++            raise ValueError("signs must have one or two nonzero entries, one for each "
++                             "doubling level (rank 1 or 2); higher ranks are not "
++                             "associative, so they cannot be coefficient rings")
++        self._signs = signs
++        self._rank = len(signs)
++        hy = _hyprat().Hy
++        self._zero = hy.from_array([0] * 2 ** self._rank, signs=signs)
++        self._one = hy.from_array([1] + [0] * (2 ** self._rank - 1), signs=signs)
++
++    @property
++    def signs(self) -> tuple:
++        """The signature, one Fraction per doubling level, lowest level first."""
++        return self._signs
++
++    @property
++    def rank(self) -> int:
++        return self._rank
++
++    @property
++    def zero(self):
++        return self._zero
++
++    @property
++    def one(self):
++        return self._one
++
++    @property
++    def is_commutative(self) -> bool:
++        return self._rank == 1
++
++    def is_element(self, value) -> bool:
++        return (isinstance(value, _hyprat().Hy) and value.rank == self._rank
++                and tuple(value.signs) == self._signs)
++
++    def coerce(self, value):
++        hyprat = _hyprat()
++        if isinstance(value, hyprat.Hy):
++            if self.is_element(value):
++                return value
++            raise ValueError(f"{value} has rank {value.rank} and signs "
++                             f"{tuple(str(s) for s in value.signs)}, not those of {self!r}")
++        if isinstance(value, hyprat.Hu):
++            if self._signs == (-1, -1):
++                return value.to_hy()
++            raise ValueError(f"A Hurwitz integer is an element of {HyRing((-1, -1))!r} only")
++        if isinstance(value, Integral):
++            return self._one * int(value)
++        if isinstance(value, Rational):
++            return self._one * Fraction(value.numerator, value.denominator)
++        raise TypeError(f"Cannot convert {type(value).__name__} to an element of {self!r}")
++
++    def int_multiple(self, n: int, a):
++        return a * n
++
++    def reserves(self, symbol: str) -> bool:
++        return symbol in _unit_names(self._rank)
++
++    def _parse(self, text: str):
++        hy = _hyprat().Hy
++        if self._rank == 1:
++            return hy.parse(text, signs=self._signs)
++        # Rank 2: hyprat's Hy.parse reads the rank off the highest unit in the text, so
++        # it would read the quaternion (j), which is what str writes, as the complex
++        # unit.  Read the quaternion labels i, j, k directly instead.
++        return hy.from_array(_quaternion_coordinates(text), signs=self._signs)
++
++    def contains(self, other) -> bool:
++        if isinstance(other, (IntegerRing, RationalRing)):
++            return True
++        if isinstance(other, HuRing):
++            return self._signs == (-1, -1)
++        return self == other
++
++    def __eq__(self, other):
++        if isinstance(other, HyRing):
++            return self._signs == other._signs
++        return NotImplemented
++
++    def __hash__(self):
++        return hash((HyRing, self._signs))
++
++    def __repr__(self):
++        return f"HyRing(signs={tuple(str(s) if s.denominator != 1 else int(s) for s in self._signs)})"
++
++
++class HuRing(_HyprationalRing):
++    """The Hurwitz integers, as hyprat.Hu objects.  Their quaternion units are
++    i, j and k.  An int is accepted wherever a coefficient is expected."""
++
++    @property
++    def zero(self):
++        return _hyprat().Hu(0)
++
++    @property
++    def one(self):
++        return _hyprat().Hu(1)
++
++    def is_element(self, value) -> bool:
++        return isinstance(value, _hyprat().Hu)
++
++    def coerce(self, value):
++        hyprat = _hyprat()
++        if isinstance(value, hyprat.Hu):
++            return value
++        if isinstance(value, Integral):
++            return hyprat.Hu(int(value))
++        if isinstance(value, hyprat.Hy):
++            return hyprat.Hu.from_hy(value)  # ValueError if it is not a Hurwitz integer
++        if isinstance(value, Rational):
++            if value.denominator == 1:
++                return hyprat.Hu(int(value.numerator))
++            raise ValueError(f"{value} is not a Hurwitz integer")
++        raise TypeError(f"Cannot convert {type(value).__name__} to a Hurwitz integer")
++
++    def int_multiple(self, n: int, a):
++        return a * n
++
++    def reserves(self, symbol: str) -> bool:
++        return symbol in _unit_names(2)
++
++    def _parse(self, text: str):
++        return _hyprat().Hu.parse(text)
++
++    def _hy(self, a):
++        return a.to_hy()
++
++    def contains(self, other) -> bool:
++        return isinstance(other, (HuRing, IntegerRing))
++
++    def join(self, other):
++        if isinstance(other, RationalRing) or (isinstance(other, HyRing)
++                                               and other.signs == (-1, -1)):
++            return HyRing((-1, -1))
++        return None
++
++    def __eq__(self, other):
++        if isinstance(other, HuRing):
++            return True
++        return NotImplemented
++
++    def __hash__(self):
++        return hash(HuRing)
++
++    def __repr__(self):
++        return "HU"
++
++
++HU = HuRing()
++
++
++@register_inference
++def _infer_hyprat(value):
++    if type(value).__module__.split(".")[0] != "hyprat":
++        return None
++    hyprat = _hyprat()
++    if isinstance(value, hyprat.Hu):
++        return HU
++    if isinstance(value, hyprat.Hy):
++        return HyRing(value.signs)
++    return None
+diff --git a/src/finalg/poly/rings.py b/src/finalg/poly/rings.py
+index a563955..bca7f15 100644
+--- a/src/finalg/poly/rings.py
++++ b/src/finalg/poly/rings.py
+@@ -9,7 +9,8 @@ This module does not depend on the rest of finalg.
+ 
+ import re
+ from abc import ABC, abstractmethod
+-from numbers import Integral
++from fractions import Fraction
++from numbers import Integral, Rational, Real
+ 
+ _CLOSERS = {"(": ")", "[": "]", "{": "}"}
+ 
+@@ -34,6 +35,13 @@ def _is_atom(text: str) -> bool:
+     return False
+ 
+ 
++def tidy(text: str) -> str:
++    """text without the white space at its ends or around '+', '-' and '/', so
++    that ( 1 + 2j ) can be read as (1+2j).  Other white space is kept, because it
++    separates things (1 2 is not 12)."""
++    return re.sub(r"\s*([+\-/])\s*", r"\1", text.strip())
++
++
+ _LATEX_ESCAPES = {"{": r"\{", "}": r"\}", "_": r"\_", "#": r"\#", "%": r"\%", "&": r"\&",
+                   "$": r"\$", "~": r"\sim ", "\\": r"\backslash ", " ": r"\ ", "^": r"\wedge "}
+ 
+@@ -108,6 +116,19 @@ class CoefficientRing(ABC):
+         be used as the name of a polynomial's variable."""
+         return False
+ 
++    def contains(self, other: "CoefficientRing") -> bool:
++        """True if every element of the ring other is also an element of this ring,
++        so that coefficients from both can be mixed in one polynomial.  Used to
++        infer the ring of a list of coefficients, e.g. Gaussian integers together
++        with Gaussian rationals."""
++        return self == other
++
++    def join(self, other: "CoefficientRing"):
++        """A ring that contains both this ring and other, or None if this ring does
++        not know of one.  Used to infer the ring of mixed coefficients, e.g. the
++        Gaussian integers together with fractions."""
++        return None
++
+     # ---------------- Text ----------------
+     #
+     # The defaults below suit a finite ring whose elements print as their names.
+@@ -176,6 +197,15 @@ class CoefficientRing(ABC):
+             return text
+         return r"\mathrm{" + "".join(_LATEX_ESCAPES.get(ch, ch) for ch in text) + "}"
+ 
++    def latex_needs_parentheses(self, a) -> bool:
++        """True if latex(a) must be put in parentheses next to the variable."""
++        return self.needs_parentheses(self.format(a))
++
++    def latex_times(self, a) -> str:
++        """What goes between latex(a) and the variable: nothing for a number, as
++        in 4x, and otherwise an explicit dot."""
++        return "" if self.latex(a).isdigit() else r"\cdot "
++
+ 
+ class IntegerRing(CoefficientRing):
+     """The ring of integers, using Python's int."""
+@@ -219,8 +249,9 @@ class IntegerRing(CoefficientRing):
+             yield int(match.group()), match.end()
+ 
+     def parse(self, text: str) -> int:
+-        if re.fullmatch(r"[+-]?\d+", text.strip()):
+-            return int(text)
++        compact = tidy(text)
++        if re.fullmatch(r"[+-]?\d+", compact):
++            return int(compact)
+         raise ValueError(f"{text!r} is not an integer")
+ 
+     def latex(self, a: int) -> str:
+@@ -240,6 +271,194 @@ class IntegerRing(CoefficientRing):
+ 
+ ZZ = IntegerRing()
+ 
++
++class RationalRing(CoefficientRing):
++    """The field of rational numbers, using fractions.Fraction.
++
++    An int is accepted wherever a coefficient is expected.  A float is not,
++    because turning it into a fraction would expose its binary rounding; convert
++    it yourself with Fraction(x).limit_denominator() or Fraction(x) if you mean it.
++    """
++
++    @property
++    def zero(self) -> Fraction:
++        return Fraction(0)
++
++    @property
++    def one(self) -> Fraction:
++        return Fraction(1)
++
++    @property
++    def is_commutative(self) -> bool:
++        return True
++
++    def is_element(self, value) -> bool:
++        return isinstance(value, Fraction)
++
++    def coerce(self, value) -> Fraction:
++        if isinstance(value, Fraction):
++            return value
++        if isinstance(value, Rational):  # int and other exact rational types
++            return Fraction(value.numerator, value.denominator)
++        if isinstance(value, float):
++            raise TypeError(f"Not a rational number: {value!r} (convert a float with "
++                            f"Fraction(x) first)")
++        raise TypeError(f"Not a rational number: {value!r}")
++
++    def int_multiple(self, n: int, a: Fraction) -> Fraction:
++        return n * a
++
++    @property
++    def is_signed(self) -> bool:
++        return True
++
++    def is_negative(self, a: Fraction) -> bool:
++        return a < 0
++
++    def format(self, a: Fraction) -> str:
++        return str(a)
++
++    def scan(self, text: str, pos: int):
++        match = _RATIONAL.match(text, pos)
++        if match:
++            yield self.parse(match.group()), match.end()
++
++    def parse(self, text: str) -> Fraction:
++        compact = tidy(text)
++        if _RATIONAL_SIGNED.fullmatch(compact):
++            try:
++                return Fraction(compact)
++            except ZeroDivisionError:
++                raise ValueError(f"{text!r} has a zero denominator") from None
++        raise ValueError(f"{text!r} is not a rational number")
++
++    def latex(self, a: Fraction) -> str:
++        sign = "-" if a < 0 else ""
++        a = abs(a)
++        return sign + (str(a.numerator) if a.denominator == 1 else
++                       f"\\frac{{{a.numerator}}}{{{a.denominator}}}")
++
++    def latex_needs_parentheses(self, a: Fraction) -> bool:
++        return False
++
++    def latex_times(self, a: Fraction) -> str:
++        return ""
++
++    def contains(self, other) -> bool:
++        return isinstance(other, (RationalRing, IntegerRing))
++
++    def __eq__(self, other):
++        if isinstance(other, RationalRing):
++            return True
++        return NotImplemented
++
++    def __hash__(self):
++        return hash(RationalRing)
++
++    def __repr__(self):
++        return "QQ"
++
++
++QQ = RationalRing()
++
++
++class FloatRing(CoefficientRing):
++    """Floating-point numbers, using Python's float.
++
++    This is not exactly a ring, because floating-point arithmetic rounds: the
++    ring axioms and p == q * d + r hold only up to rounding error, and equality
++    of polynomials compares coefficients exactly.  An int is accepted wherever a
++    coefficient is expected.  Not-a-number and infinity are not accepted.
++    """
++
++    @property
++    def zero(self) -> float:
++        return 0.0
++
++    @property
++    def one(self) -> float:
++        return 1.0
++
++    @property
++    def is_commutative(self) -> bool:
++        return True
++
++    def is_element(self, value) -> bool:
++        return isinstance(value, float)
++
++    def coerce(self, value) -> float:
++        exact = isinstance(value, Integral)
++        if exact or (isinstance(value, Real) and not isinstance(value, Rational)):
++            try:
++                result = float(value)
++            except OverflowError:
++                raise ValueError(f"{value!r} is too large for a float") from None
++            if result != result or result in (float("inf"), float("-inf")):
++                raise ValueError(f"{value!r} is not a finite number")
++            return result
++        raise TypeError(f"Not a float: {value!r}" + (
++            " (convert a Fraction with float(x) first)" if isinstance(value, Rational) else ""))
++
++    def int_multiple(self, n: int, a: float) -> float:
++        return n * a
++
++    @property
++    def is_signed(self) -> bool:
++        return True
++
++    def is_negative(self, a: float) -> bool:
++        return a < 0
++
++    def format(self, a: float) -> str:
++        return repr(float(a))  # The shortest text that reads back as the same float
++
++    def scan(self, text: str, pos: int):
++        match = _FLOAT.match(text, pos)
++        if match:
++            yield float(match.group()), match.end()
++
++    def parse(self, text: str) -> float:
++        compact = tidy(text)
++        if _FLOAT_SIGNED.fullmatch(compact):
++            result = float(compact)
++            if result - result == 0:  # False for infinity (and nan)
++                return result
++        raise ValueError(f"{text!r} is not a finite decimal number")
++
++    def needs_parentheses(self, text: str) -> bool:
++        return False  # 1.5 and 1e-05 are written as they are; a sign is not part of text
++
++    def latex(self, a: float) -> str:
++        text = repr(float(a))
++        mantissa, e, exponent = text.partition("e")
++        return mantissa if not e else f"{mantissa}\\times 10^{{{int(exponent)}}}"
++
++    def latex_times(self, a: float) -> str:
++        return ""
++
++    def latex_needs_parentheses(self, a: float) -> bool:
++        return False
++
++    def __eq__(self, other):
++        if isinstance(other, FloatRing):
++            return True
++        return NotImplemented
++
++    def __hash__(self):
++        return hash(FloatRing)
++
++    def __repr__(self):
++        return "RR"
++
++
++RR = FloatRing()
++
++_RATIONAL = re.compile(r"\d+(?:/\d+)?")
++_RATIONAL_SIGNED = re.compile(r"[+-]?\d+(?:/\d+)?")
++_FLOAT_BODY = r"(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?"
++_FLOAT = re.compile(_FLOAT_BODY)
++_FLOAT_SIGNED = re.compile(r"[+-]?" + _FLOAT_BODY)
++
+ # Functions that take a value and return its ring, or None if they don't recognize it.
+ _inferences = []
+ 
+@@ -251,21 +470,51 @@ def register_inference(function):
+     return function
+ 
+ 
++@register_inference
++def _infer_builtin(value):
++    if isinstance(value, Fraction):
++        return QQ
++    if isinstance(value, float):
++        return RR
++    return None
++
++
+ def infer_ring(values) -> CoefficientRing:
+     """Return the ring that the coefficients in values belong to.
+ 
+     Integers fit into every ring, so any other recognized element decides the
+-    ring.  If there are only integers (or nothing), the ring is ZZ.
++    ring.  If there are only integers (or nothing), the ring is ZZ.  If the
++    coefficients come from several rings, one of them must contain all the
++    others (see CoefficientRing.contains), as the Gaussian rationals contain the
++    Gaussian integers; otherwise a TypeError is raised.
+     """
+-    unrecognized = []
++    rings = []
+     for value in values:
+         if isinstance(value, Integral):
+             continue
+         for inference in _inferences:
+             ring = inference(value)
+             if ring is not None:
++                if ring not in rings:
++                    rings.append(ring)
++                break
++        else:
++            raise TypeError(f"Cannot infer a ring from {value!r}; use the ring argument")
++    if not rings:
++        return ZZ
++    while True:
++        for ring in rings:
++            if all(ring.contains(other) for other in rings):
+                 return ring
+-        unrecognized.append(value)
+-    if unrecognized:
+-        raise TypeError(f"Cannot infer a ring from {unrecognized[0]!r}; use the ring argument")
+-    return ZZ
++        for a in rings:  # No ring contains the others, so look for a bigger one
++            for b in rings:
++                joined = None if a is b else a.join(b) or b.join(a)
++                if joined is not None:
++                    rings = [r for r in rings if r is not a and r is not b] + [joined]
++                    break
++            else:
++                continue
++            break
++        else:
++            raise TypeError("The coefficients belong to different rings: "
++                            + ", ".join(repr(ring) for ring in rings))
+diff --git a/src/finalg/poly/text.py b/src/finalg/poly/text.py
+index 31b33b5..d014f11 100644
+--- a/src/finalg/poly/text.py
++++ b/src/finalg/poly/text.py
+@@ -77,12 +77,9 @@ def _latex_term(c, degree, ring, var) -> str:
+     if degree > 0 and ring.one is not None and c == ring.one:
+         return power
+     text = ring.latex(c)
+-    if ring.needs_parentheses(ring.format(c)):
++    if ring.latex_needs_parentheses(c):
+         text = f"({text})"
+-    if degree == 0:
+-        return text
+-    # Digits can sit next to the variable (4x); anything else gets an explicit dot
+-    return text + power if text.isdigit() else text + r"\cdot " + power
++    return text if degree == 0 else text + ring.latex_times(c) + power
+ 
+ 
+ def latex_terms(items, ring, var) -> str:
+diff --git a/tests/test_poly.py b/tests/test_poly.py
+index 0359cd0..2a3a85d 100644
+--- a/tests/test_poly.py
++++ b/tests/test_poly.py
+@@ -107,7 +107,7 @@ def test_zero_polynomial():
+ 
+ @pytest.mark.parametrize("bad, error", [
+     (lambda: Poly("1 + y", var="x"), ValueError),          # text must use the given variable
+-    (lambda: Poly([1.5]), TypeError),
++    (lambda: Poly([1 + 2j]), TypeError),                   # complex is not a coefficient ring
+     (lambda: Poly({-1: 1}), ValueError),
+     (lambda: Poly([1], var="2x"), ValueError),
+     (lambda: Poly(["1"]), TypeError),                      # a name needs a ring
+diff --git a/tests/test_poly_rings.py b/tests/test_poly_rings.py
+new file mode 100644
+index 0000000..c5ec870
+--- /dev/null
++++ b/tests/test_poly_rings.py
+@@ -0,0 +1,418 @@
++"""Tests for the coefficient rings QQ and RR, and for the rings of the optional
++packages gint (ZI, QI) and hyprat (HyRing, HU)."""
++
++import random
++import subprocess
++import sys
++import types
++from fractions import Fraction
++
++import pytest
++
++from finalg.poly import HU, QI, QQ, RR, ZI, ZZ, HyRing, Poly, infer_ring
++
++F = Fraction
++
++
++def _has(package, attribute):
++    try:
++        module = __import__(package)
++    except ImportError:
++        return False
++    return hasattr(module, attribute)  # PyPI has an unrelated package named gint
++
++
++needs_gint = pytest.mark.skipif(not _has("gint", "Zi"), reason="gaussian-integers not installed")
++needs_hyprat = pytest.mark.skipif(not _has("hyprat", "Hy"), reason="hyprat not installed")
++
++
++def _check_axioms(p, q, r):
++    assert p + q == q + p
++    assert (p + q) + r == p + (q + r)
++    assert (p * q) * r == p * (q * r)
++    assert p * (q + r) == p * q + p * r
++    assert (p + q) * r == p * r + q * r
++    assert p - q == p + (-q)
++    assert (p - p).is_zero()
++
++
++def _roundtrip(p):
++    assert Poly.parse(str(p), ring=p.ring, var=p.var) == p
++    if len(p.var) == 1:
++        assert Poly(str(p), ring=p.ring) == p
++
++
++def _random_polys(ring, make, count=40, seed=5):
++    rng = random.Random(seed)
++    return [Poly({rng.randint(0, 6): make(rng) for _ in range(rng.randint(0, 5))}, ring=ring)
++            for _ in range(count)]
++
++
++def _check_ring(ring, make):
++    polys = _random_polys(ring, make)
++    for p, q, r in zip(polys, polys[1:], polys[2:]):
++        _check_axioms(p, q, r)
++        _roundtrip(p)
++        _roundtrip(Poly(dict(p.items()), ring=ring, var="t"))
++    return polys
++
++
++# ---------------- Laziness and missing packages ----------------
++
++def test_importing_finalg_does_not_import_the_optional_packages():
++    code = ("import sys, finalg, finalg.poly; "
++            "assert 'gint' not in sys.modules and 'hyprat' not in sys.modules")
++    subprocess.run([sys.executable, "-c", code], check=True)
++
++
++def test_a_missing_package_gives_a_clear_error(monkeypatch):
++    monkeypatch.setitem(sys.modules, "gint", None)       # Makes 'import gint' fail
++    monkeypatch.setitem(sys.modules, "hyprat", None)
++    with pytest.raises(ImportError, match="gaussian-integers"):
++        ZI.zero
++    with pytest.raises(ImportError, match="hyper_rationals"):
++        HU.zero
++    with pytest.raises(ImportError, match="hyper_rationals"):
++        HyRing((-1, -1))
++
++
++def test_the_unrelated_pypi_gint_is_detected(monkeypatch):
++    monkeypatch.setitem(sys.modules, "gint", types.ModuleType("gint"))
++    with pytest.raises(ImportError, match="unrelated package"):
++        QI.zero
++
++
++def test_ints_and_other_rings_never_import_the_optional_packages(monkeypatch):
++    monkeypatch.setitem(sys.modules, "gint", None)
++    monkeypatch.setitem(sys.modules, "hyprat", None)
++    assert Poly([1, F(1, 2)]).ring == QQ
++    assert Poly([1, 2.5]).ring == RR
++    assert Poly([1, 2]).ring == ZZ
++
++
++# ---------------- QQ ----------------
++
++def test_rational_basics():
++    p = Poly([F(1, 2), F(-3, 4), 2])
++    assert p.ring == QQ and repr(p.ring) == "QQ"
++    assert str(p) == "(1/2) - (3/4)*x + 2*x^2"          # Parentheses keep 1/2*x unambiguous
++    assert p.latex() == r"\frac{1}{2} - \frac{3}{4}x + 2x^{2}"
++    assert Poly("(1/2) - (3/4)*x + 2*x^2", ring=QQ) == p
++    assert Poly("1/2 - 3/4*x + 2*x^2", ring=QQ) == p       # The parentheses are optional
++    assert repr(p) == "Poly([Fraction(1, 2), Fraction(-3, 4), Fraction(2, 1)], ring=QQ)"
++    assert eval(repr(p), {"Poly": Poly, "Fraction": Fraction, "QQ": QQ}) == p
++
++
++def test_rational_arithmetic_is_exact():
++    p = Poly([F(1, 3), F(1, 7)])
++    assert (p * p) == Poly([F(1, 9), F(2, 21), F(1, 49)])
++    assert p(F(21)) == F(1, 3) + 3
++    assert Poly([1, 1], ring=QQ) * F(1, 2) == Poly([F(1, 2), F(1, 2)])
++    with pytest.raises(TypeError):
++        Poly([1, 1]) * F(1, 2)                        # An integer polynomial stays integer
++    assert Poly([F(1, 2)]) == F(1, 2) and Poly([F(1, 2)]) != 0
++
++
++def test_rational_text_variants():
++    assert Poly("-1/2 + x", ring=QQ) == Poly([F(-1, 2), 1], ring=QQ)
++    assert Poly("( - 3 / 4 )*x + 1", ring=QQ) == Poly([1, F(-3, 4)], ring=QQ)
++    assert Poly("2/4", ring=QQ) == Poly([F(1, 2)], ring=QQ)
++    with pytest.raises(ValueError):
++        Poly("1/0", ring=QQ)
++    with pytest.raises(ValueError):
++        Poly("0.5", ring=QQ)
++
++
++def test_rational_rings_reject_floats():
++    with pytest.raises(TypeError, match="Fraction"):
++        Poly([0.5], ring=QQ)
++    with pytest.raises(TypeError):
++        Poly([F(1, 2)]) + 0.5
++
++
++def test_rational_axioms_and_round_trips():
++    _check_ring(QQ, lambda rng: F(rng.randint(-20, 20), rng.randint(1, 9)))
++
++
++# ---------------- RR ----------------
++
++def test_float_basics():
++    p = Poly([1.5, -2.0, 0.25])
++    assert p.ring == RR and repr(p.ring) == "RR"
++    assert str(p) == "1.5 - 2.0*x + 0.25*x^2"
++    assert str(Poly([1.0, 1.0])) == "1.0 + x"
++    assert str(Poly([0.0, 1e-05, -3e20])) == "1e-05*x - 3e+20*x^2"
++    assert Poly([1, 2]).ring == ZZ and Poly([1, 2.0]).ring == RR
++    assert Poly([1, 2.0])[0] == 1.0 and isinstance(Poly([1, 2.0])[0], float)
++    assert p.latex() == "1.5 - 2.0x + 0.25x^{2}"
++    assert Poly([1e-05, -3e20]).latex() == r"1\times 10^{-5} - 3\times 10^{20}x"
++    assert eval(repr(p), {"Poly": Poly, "RR": RR}) == p
++
++
++def test_float_text_round_trips_exactly():
++    rng = random.Random(3)
++    for _ in range(200):
++        values = [rng.uniform(-1, 1) * 10 ** rng.randint(-30, 30) for _ in range(4)]
++        _roundtrip(Poly(values))
++    assert Poly("1 + 2.5*x + .5*x^2 + 3.*x^3 + 1e3*x^4 + 1E-3*x^5", ring=RR) == \
++        Poly([1.0, 2.5, 0.5, 3.0, 1000.0, 0.001], ring=RR)
++
++
++def test_float_text_errors():
++    for text in ("1e400", "nan", "inf", "1..2", "1e"):
++        with pytest.raises(ValueError):
++            Poly(text, ring=RR)
++
++
++def test_float_rejects_non_finite_and_exact_rationals():
++    for bad in (float("nan"), float("inf"), -float("inf")):
++        with pytest.raises(ValueError):
++            Poly([bad])
++    with pytest.raises(TypeError, match="float"):
++        Poly([F(1, 2)], ring=RR)
++    with pytest.raises(ValueError):
++        Poly([10 ** 400], ring=RR)
++
++
++def test_exact_and_inexact_are_not_mixed():
++    with pytest.raises(TypeError, match="different rings"):
++        Poly([F(1, 2), 1.5])
++    with pytest.raises(ValueError, match="different rings"):
++        Poly([F(1, 2)]) + Poly([1.5])
++
++
++def test_float_axioms_hold_for_exactly_representable_values():
++    # Multiples of 1/4 are exact in binary floating point, so no rounding happens
++    _check_ring(RR, lambda rng: rng.randint(-16, 16) / 4)
++
++
++def test_float_evaluation():
++    assert Poly([1.0, 0.5])(3.0) == 2.5
++    assert Poly([1, 2.0])(2) == 5.0
++
++
++# ---------------- ZI and QI ----------------
++
++def _gint():
++    import gint
++    return gint
++
++
++@needs_gint
++def test_gaussian_integers_basics():
++    Zi = _gint().Zi
++    p = Poly([Zi(1, 2), 3, Zi(0, 3), Zi(-3), Zi(0, -1), Zi(1, -1)])
++    assert p.ring == ZI and repr(p.ring) == "ZI"
++    assert str(p) == "(1+2j) + 3*x + (3j)*x^2 + (-3)*x^3 + (-1j)*x^4 + (1-1j)*x^5"
++    assert p.latex() == "(1+2j) + 3x + (3j)x^{2} + (-3)x^{3} + (-1j)x^{4} + (1-1j)x^{5}"
++    assert Poly(str(p), ring=ZI) == p
++    assert Poly([Zi(0, 1), 1])(Zi(0, 1)) == Zi(0, 2)
++    assert Poly([Zi(1, 1), 1]) ** 2 == Poly([Zi(0, 2), Zi(2, 2), 1])
++    assert Poly([1, 1]).ring == ZZ              # plain ints stay integer polynomials
++
++
++@needs_gint
++def test_gaussian_text_forms():
++    Zi = _gint().Zi
++    assert Poly("(1+2j) + (j)*x", ring=ZI) == Poly([Zi(1, 2), Zi(0, 1)])
++    assert Poly("( 1 + 2j ) + 3*x", ring=ZI) == Poly([Zi(1, 2), 3])
++    assert Poly("(-3) + (-j)*x", ring=ZI) == Poly([-3, Zi(0, -1)])
++    for bad in ("(1/2) + x", "(1+2j", "(1 2j)", "(1+2j)x", "1+2j + x"):
++        with pytest.raises(ValueError):
++            Poly(bad, ring=ZI)
++
++
++@needs_gint
++def test_gaussian_rationals_basics():
++    Zi, Qi = _gint().Zi, _gint().Qi
++    p = Poly([Qi(F(1, 2), F(3, 4)), Zi(1, 1), F(-1, 2), 0, Qi(F(1, 2), 0)])
++    assert p.ring == QI and repr(p.ring) == "QI"
++    assert str(p) == "(1/2+3/4j) + (1+1j)*x + (-1/2)*x^2 + (1/2)*x^4"
++    assert p.latex() == (r"(\frac{1}{2}+\frac{3}{4}j) + (1+1j)x + (-\frac{1}{2})x^{2}"
++                         r" + \frac{1}{2}x^{4}")
++    assert Poly(str(p), ring=QI) == p
++    assert Poly("1/2 + x", ring=QI) == Poly([F(1, 2), 1], ring=QI)
++
++
++@needs_gint
++def test_gaussian_rings_are_exact_and_collapse_to_integers():
++    Zi, Qi = _gint().Zi, _gint().Qi
++    p = Poly([Qi(F(1, 2), F(1, 2)), 1], ring=QI)
++    q = p * p                              # (1/2 + 1/2j + x)^2
++    assert q[0] == Qi(0, F(1, 2)) and isinstance(q[1], (Zi, Qi)) and q[1] == Zi(1, 1)
++    assert (p * Poly([Qi(F(1, 2), F(-1, 2)), 1], ring=QI))[0] == F(1, 2)
++
++
++@needs_gint
++def test_gaussian_integer_polynomial_rejects_fractions():
++    Qi = _gint().Qi
++    with pytest.raises(ValueError):
++        Poly([Qi(F(1, 2), 0)], ring=ZI)
++    with pytest.raises(TypeError):
++        Poly([1.5], ring=ZI)
++    with pytest.raises(ValueError):
++        Poly([1], var="j", ring=ZI)         # j is the unit symbol
++
++
++@needs_gint
++def test_gaussian_ring_inference():
++    Zi, Qi = _gint().Zi, _gint().Qi
++    assert Poly([Zi(1, 1), 2]).ring == ZI
++    assert Poly([Zi(1, 1), Qi(F(1, 2), 0)]).ring == QI
++    assert Poly([Zi(1, 1), F(1, 2)]).ring == QI         # a Fraction needs the rationals
++    assert Poly([F(1, 2), 2]).ring == QQ
++    with pytest.raises(TypeError, match="different rings"):
++        Poly([Zi(1, 1), 1.5])
++
++
++@needs_gint
++def test_gaussian_scalars_and_evaluation():
++    Zi, Qi = _gint().Zi, _gint().Qi
++    p = Poly([Zi(1, 1), 1, Zi(0, 1)], ring=ZI)
++    assert p * 2 == 2 * p == Poly([Zi(2, 2), 2, Zi(0, 2)], ring=ZI)
++    assert p * Zi(0, 1) == Poly([Zi(-1, 1), Zi(0, 1), -1], ring=ZI)
++    assert p(Zi(0, 1)) == Zi(1, 1) + Zi(0, 1) + Zi(0, 1) * Zi(-1, 0)
++    assert Poly(dict(p.items()), ring=QI)(Qi(F(1, 2), 0)) == \
++        Zi(1, 1) + F(1, 2) + Zi(0, 1) * F(1, 4)
++
++
++@needs_gint
++def test_gaussian_axioms_and_round_trips():
++    Zi, Qi = _gint().Zi, _gint().Qi
++    _check_ring(ZI, lambda rng: Zi(rng.randint(-9, 9), rng.randint(-9, 9)))
++    _check_ring(QI, lambda rng: Qi(F(rng.randint(-9, 9), rng.randint(1, 5)),
++                                   F(rng.randint(-9, 9), rng.randint(1, 5))))
++
++
++@needs_gint
++def test_gaussian_polynomials_pickle_and_copy():
++    import copy
++    import pickle
++    p = Poly([_gint().Zi(1, 2), 3])
++    assert pickle.loads(pickle.dumps(p)) == p and copy.deepcopy(p) == p
++
++
++# ---------------- HyRing and HU ----------------
++
++def _hy():
++    import hyprat
++    return hyprat
++
++
++@needs_hyprat
++def test_hurwitz_basics():
++    Hu = _hy().Hu
++    p = Poly([Hu(1, 2, 3, 4), Hu.from_doubled(1, 1, 1, 1), 2])
++    assert p.ring == HU and repr(p.ring) == "HU"
++    assert str(p) == "(1+2i+3j+4k) + (1/2+1/2i+1/2j+1/2k)*x + (2)*x^2"
++    assert p.latex() == (r"(1+2i+3j+4k) + (\frac{1}{2}+\frac{1}{2}i+\frac{1}{2}j+\frac{1}{2}k)x"
++                         r" + 2x^{2}")
++    assert Poly(str(p), ring=HU) == p
++    assert not HU.is_commutative
++    assert Poly([Hu(0, 1), 1]) * Poly([Hu(0, 0, 1), 1]) != Poly([Hu(0, 0, 1), 1]) * Poly([Hu(0, 1), 1])
++
++
++@needs_hyprat
++def test_hurwitz_integers_do_not_include_proper_fractions():
++    Hu = _hy().Hu
++    with pytest.raises(ValueError):
++        Poly([F(1, 2)], ring=HU)
++    assert Poly([F(4, 2)], ring=HU) == Poly([2], ring=HU)
++    with pytest.raises(ValueError):
++        Poly("(1/3)", ring=HU)
++    assert Poly([_hy().Hy(Hu(1, 1).to_hy().real, Hu(1, 1).to_hy().imag)], ring=HU) == Poly([Hu(1, 1)])
++
++
++@needs_hyprat
++def test_hy_rings_and_signatures():
++    Hy = _hy().Hy
++    quaternions = HyRing((-1, -1))
++    complex_numbers = HyRing((-1,))
++    split_complex = HyRing((1,))
++    assert quaternions.is_commutative is False and complex_numbers.is_commutative
++    assert repr(quaternions) == "HyRing(signs=(-1, -1))"
++    assert HyRing((F(-1), -1)) == quaternions and hash(HyRing((F(-1), -1))) == hash(quaternions)
++    assert quaternions != complex_numbers != split_complex
++    assert split_complex.reserves("j") and quaternions.reserves("k") and not quaternions.reserves("x")
++    p = Poly([Hy(1, 2), Hy(F(1, 2), 3)])
++    assert p.ring == complex_numbers
++    assert Poly([Hy(1, 2, mu=1), 1]).ring == split_complex
++    with pytest.raises(ValueError, match="associative"):
++        HyRing((-1, -1, -1))
++    with pytest.raises(ValueError):
++        HyRing((0,))
++    with pytest.raises(ValueError):
++        Poly([Hy.units(3)["1"]])                    # octonions are not associative
++    with pytest.raises(TypeError, match="different rings"):
++        Poly([Hy(1, 2), Hy(1, 2, mu=1)])
++
++
++@needs_hyprat
++def test_quaternion_text_forms_and_the_hyprat_ambiguity():
++    Hy = _hy().Hy
++    q = HyRing((-1, -1))
++    j = Hy.units(2)["j"]
++    # str of the quaternion j is (j), which Hy.parse would read as the complex unit
++    assert str(j) == "(j)" and Hy.parse("(j)") != j
++    assert Poly("(j)*x", ring=q)[1] == j
++    assert Poly("(1+2i+3j+4k) + (-j)*x", ring=q) == Poly([Hy.from_array([1, 2, 3, 4]),
++                                                          -j], ring=q)
++    for bad in ("(1+2m)", "(1 2i)", "(1+2k", "()", "(1++2i)", "(+)"):
++        with pytest.raises(ValueError):
++            Poly(bad, ring=q)
++    assert Poly("(1/2+1/2i) + 3*x", ring=q)[1] == 3 * q.one
++
++
++@needs_hyprat
++def test_quaternion_polynomials_are_noncommutative():
++    Hy = _hy().Hy
++    u = Hy.units(2)
++    a, b = Poly([u["i"], 1]), Poly([u["j"], 1])
++    assert a * b != b * a
++    assert str(a * b) == "(k) + (i+j)*x + x^2" and str(b * a) == "(-k) + (i+j)*x + x^2"
++    assert Poly([u["i"]]) * u["j"] == Poly([u["k"]])
++    assert u["j"] * Poly([u["i"]]) == Poly([-u["k"]])         # The scalar keeps its side
++    p = Poly([u["i"], u["j"], 1])
++    assert p.evaluate(u["k"], coefficients="left") != p.evaluate(u["k"], coefficients="right")
++
++
++@needs_hyprat
++def test_hy_ring_inference_and_joins():
++    Hy, Hu = _hy().Hy, _hy().Hu
++    q = HyRing((-1, -1))
++    assert Poly([Hu(1, 1), 2]).ring == HU
++    assert Poly([Hu(1, 1), F(1, 2)]).ring == q          # Hurwitz integers with fractions
++    assert Poly([Hu(1, 1), Hy.units(2)["i"]]).ring == q
++    assert Poly([Hy.units(2)["i"], F(1, 2), 1]).ring == q
++    assert Poly([Hy(1, 2), 3, F(1, 2)]).ring == HyRing((-1,))
++    assert Poly([Hu(1, 1), F(1, 2)])[0] == Hu(1, 1).to_hy()
++    with pytest.raises(TypeError, match="different rings"):
++        Poly([Hu(1, 1), Hy(1, 2)])                       # rank 1 and rank 2
++
++
++@needs_hyprat
++@needs_gint
++def test_gaussian_and_hurwitz_coefficients_do_not_mix_silently():
++    with pytest.raises(TypeError, match="different rings"):
++        Poly([_gint().Zi(1, 1), _hy().Hu(1, 1)])
++
++
++@needs_hyprat
++def test_hy_axioms_and_round_trips():
++    Hy, Hu = _hy().Hy, _hy().Hu
++    _check_ring(HyRing((-1,)), lambda rng: Hy(F(rng.randint(-9, 9), rng.randint(1, 4)),
++                                             F(rng.randint(-9, 9), rng.randint(1, 4))))
++    _check_ring(HyRing((1,)), lambda rng: Hy(rng.randint(-9, 9), rng.randint(-9, 9), mu=1))
++    _check_ring(HyRing((-1, -1)), lambda rng: Hy.random(2, seed=rng.randint(0, 10 ** 6)))
++    _check_ring(HyRing((1, -1)), lambda rng: Hy.from_array(
++        [rng.randint(-5, 5) for _ in range(4)], signs=(1, -1)))
++    _check_ring(HU, lambda rng: Hu(*[rng.randint(-9, 9) for _ in range(4)]))
++    _check_ring(HU, lambda rng: Hu.from_doubled(*[2 * rng.randint(-3, 3) + 1 for _ in range(4)]))
++
++
++@needs_hyprat
++def test_hurwitz_polynomials_pickle_and_copy():
++    import copy
++    import pickle
++    p = Poly([_hy().Hu(1, 2, 3, 4), 1])
++    assert pickle.loads(pickle.dumps(p)) == p and copy.deepcopy(p) == p
+-- 
+2.43.0
+

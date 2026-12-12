@@ -13,3 +13,19 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e .[test]
       - run: pytest tests/
+  test-optional-packages:
+    # The polynomial rings for gint (Zi, Qi) and hyprat (Hy, Hu) are tested only when
+    # those packages are installed.  They are installed from GitHub, because the name
+    # gint on PyPI belongs to an unrelated package.
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -e .[test]
+      - run: pip install "git+https://github.com/alreich/gaussian-integers" "git+https://github.com/alreich/hyper_rationals"
+      - run: pytest tests/test_poly.py tests/test_poly_text.py tests/test_poly_rings.py -rs

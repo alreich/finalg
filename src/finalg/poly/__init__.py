@@ -15,10 +15,16 @@ True
 Poly(['1'], ring=FinalgRing(<R4>))
 """
 
-from finalg.poly.rings import CoefficientRing, IntegerRing, ZZ, infer_ring, register_inference
+from finalg.poly.rings import (CoefficientRing, IntegerRing, RationalRing, FloatRing, ZZ, QQ, RR,
+                               infer_ring, register_inference)
 from finalg.poly.polynomial import Poly
 # Importing this module also registers the inference of finalg rings
 from finalg.poly.finalg_ring import FinalgRing
+# The rings of the optional packages gint and hyprat.  Importing these modules does not
+# import gint or hyprat, which are imported only when such a ring is used.
+from finalg.poly.gint_rings import ZiRing, QiRing, ZI, QI
+from finalg.poly.hyprat_rings import HyRing, HuRing, HU
 
-__all__ = ["Poly", "CoefficientRing", "IntegerRing", "ZZ", "FinalgRing", "infer_ring",
-           "register_inference"]
+__all__ = ["Poly", "CoefficientRing", "IntegerRing", "RationalRing", "FloatRing", "ZZ", "QQ",
+           "RR", "FinalgRing", "ZiRing", "QiRing", "ZI", "QI", "HyRing", "HuRing", "HU",
+           "infer_ring", "register_inference"]

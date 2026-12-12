@@ -107,7 +107,7 @@ def test_zero_polynomial():
 
 @pytest.mark.parametrize("bad, error", [
     (lambda: Poly("1 + y", var="x"), ValueError),          # text must use the given variable
-    (lambda: Poly([1.5]), TypeError),
+    (lambda: Poly([1 + 2j]), TypeError),                   # complex is not a coefficient ring
     (lambda: Poly({-1: 1}), ValueError),
     (lambda: Poly([1], var="2x"), ValueError),
     (lambda: Poly(["1"]), TypeError),                      # a name needs a ring

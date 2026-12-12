@@ -77,12 +77,9 @@ def _latex_term(c, degree, ring, var) -> str:
     if degree > 0 and ring.one is not None and c == ring.one:
         return power
     text = ring.latex(c)
-    if ring.needs_parentheses(ring.format(c)):
+    if ring.latex_needs_parentheses(c):
         text = f"({text})"
-    if degree == 0:
-        return text
-    # Digits can sit next to the variable (4x); anything else gets an explicit dot
-    return text + power if text.isdigit() else text + r"\cdot " + power
+    return text if degree == 0 else text + ring.latex_times(c) + power
 
 
 def latex_terms(items, ring, var) -> str:

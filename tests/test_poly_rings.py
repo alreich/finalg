@@ -414,8 +414,9 @@ MALFORMED = ["1 2j", "1 2", "3 j", "k L", "1+", "+", "-", "--1", "1++2j", "1+-2j
 
 
 @needs_hyprat
-@pytest.mark.parametrize("ring", [HyRing((-1,)), HyRing((1,)), HyRing((-1, -1)), HyRing((1, -1)), HU])
-def test_hy_rings_reject_malformed_element_text(ring):
+@pytest.mark.parametrize("signs", [(-1,), (1,), (-1, -1), (1, -1), None])   # None: HU
+def test_hy_rings_reject_malformed_element_text(signs):
+    ring = HU if signs is None else HyRing(signs)      # Built here: HyRing needs hyprat
     for text in MALFORMED:
         with pytest.raises(ValueError):
             ring.parse(text)

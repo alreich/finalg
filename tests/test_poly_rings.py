@@ -410,7 +410,8 @@ def test_hy_axioms_and_round_trips():
     _check_ring(HU, lambda rng: Hu.from_doubled(*[2 * rng.randint(-3, 3) + 1 for _ in range(4)]))
 
 
-MALFORMED = ["1 2j", "1 2", "3 j", "k L", "1+", "+", "-", "--1", "1++2j", "1+-2j", "()", "( )", "(1 2j)", "(1+)"]
+MALFORMED = ["1 2j", "1 2", "3 j", "k L", "1+", "+", "-", "--1", "1++2j", "1+-2j", "()", "( )", "(1 2j)", "(1+)",
+             "1 / 2", "1/ 2", "1 /2", "1 / 2 + j", "3/4 - 1 / 2j", "1\t/2"]
 
 
 @needs_hyprat
@@ -436,24 +437,67 @@ def test_hy_rings_do_not_close_up_white_space_inside_an_exponent():
                 Poly(f"({text})*x", ring=ring)
 
 
-@needs_hyprat
-def test_complex_ring_reads_exponents_when_hyprat_does():
-    Hy = _hy().Hy
+def _reads_exponents():
     try:
-        reads_exponents = Hy.parse("1e3") == 1000      # Older versions: e3, or an error
+        return _hy().Hy.parse("1e3") == 1000      # Older versions: e3, or an error
     except ValueError:
-        reads_exponents = False
-    if not reads_exponents:
+        return False
+
+
+@needs_hyprat
+def test_hy_rings_read_decimals_and_exponents_when_hyprat_does():
+    Hy = _hy().Hy
+    if not _reads_exponents():
         pytest.skip("this hyprat does not read exponent notation")
-    ring = HyRing((-1,))
-    assert ring.parse("1.5e-3+2e1j") == Hy("3/2000", "20")
-    assert Poly("(1e3)*x + (2e-1j)", ring=ring) == Poly([Hy(0, F(1, 5)), Hy(1000, 0)], ring=ring)
+    complex_numbers, quaternions = HyRing((-1,)), HyRing((-1, -1))
+    assert complex_numbers.parse("1.5e-3+2e1j") == Hy("3/2000", "20")
+    assert Poly("(1e3)*x + (2e-1j)", ring=complex_numbers) == Poly(
+        [Hy(0, F(1, 5)), Hy(1000, 0)], ring=complex_numbers)
+    assert quaternions.parse("1.5e-1i+2E1k") == Hy.from_array([0, F(3, 20), 0, 20])
+    assert quaternions.parse("0.5+1.5j") == Hy.from_array([F(1, 2), 0, F(3, 2), 0])
+    try:
+        hu_reads_exponents = _hy().Hu.parse("1e1") == 10
+    except ValueError:
+        hu_reads_exponents = False
+    if hu_reads_exponents:                                  # Hu.parse reads them from a later hyprat
+        assert HU.parse("1e1+2e0i") == _hy().Hu(10, 2, 0, 0)
+
+
+@needs_hyprat
+def test_quaternion_text_is_read_at_rank_2_for_every_signature():
+    Hy = _hy().Hy
+    for signs in [(-1, -1), (1, -1), (-1, 1), (1, 1)]:
+        ring = HyRing(signs)
+        for text in ["j", "-j", "3/2j", "i+j+k", "1+2i+3j+4k", "2i", "-k+1/2"]:
+            value = ring.parse(text)
+            assert value.rank == 2 and tuple(value.signs) == tuple(F(x) for x in signs)
+            assert ring.parse(str(value)[1:-1]) == value         # str writes (j), not the complex unit
+        assert ring.parse("j") == Hy.from_array([0, 0, 1, 0], signs=signs)
+    assert HyRing((-1,)).parse("j") == Hy.from_array([0, 1], signs=(-1,))
+
+
+@needs_hyprat
+def test_a_hyprat_that_cannot_read_text_at_a_rank_is_refused(monkeypatch):
+    import hyprat
+    from finalg.poly import hyprat_rings
+
+    class Old:           # Looks like hyprat 0.2.0: Hy.parse reads the rank off the text
+        class Hy:
+            @staticmethod
+            def parse(text, signs=None):
+                raise ValueError("signs are too long for the text")
+
+    monkeypatch.setitem(sys.modules, "hyprat", Old)
+    monkeypatch.setattr(hyprat_rings, "_CHECKED", [])
+    with pytest.raises(ImportError, match="too old"):
+        hyprat_rings._hyprat()
+    assert hyprat is not Old
 
 
 @needs_hyprat
 def test_hy_rings_accept_ordinary_spacing():
     complex_numbers, quaternions = HyRing((-1,)), HyRing((-1, -1))
-    for text in ["1 + 2j", " 1 - j ", "-j", "1/2 + 3/4j", "1 / 2"]:
+    for text in ["1 + 2j", " 1 - j ", "-j", "1/2 + 3/4j", "3/4"]:
         assert complex_numbers.parse(text) == complex_numbers.parse(text.replace(" ", "")), text
     for text in ["1 + 2i + 3j + 4k", "-k", "1/2 - j"]:
         assert quaternions.parse(text) == quaternions.parse(text.replace(" ", "")), text
@@ -468,6 +512,28 @@ def test_poly_text_with_malformed_hy_coefficient_is_rejected():
         for text in ["(1 2j)", "(1+)*x", "(--1)", "(3 j)*x^2"]:
             with pytest.raises(ValueError):
                 Poly(text, ring=ring)
+
+
+@needs_hyprat
+@pytest.mark.parametrize("signs", [(-1,), (1,), (-1, -1), (1, -1), (-1, 1), (1, 1)])
+def test_hy_polynomials_pickle_and_copy(signs):
+    import copy
+    import pickle
+    ring = HyRing(signs)
+    rng = random.Random(len(signs) + int(signs[0]))
+    Hy = _hy().Hy
+    p = Poly([Hy.from_array([F(rng.randint(-9, 9), rng.randint(1, 4)) for _ in range(2 ** len(signs))],
+                            signs=signs) for _ in range(4)], ring=ring)
+    zero = Poly([], ring=ring)
+    for q in (p, zero, p * p, p + p):
+        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+            r = pickle.loads(pickle.dumps(q, protocol))
+            assert r == q and r.ring == ring and str(r) == str(q) and hash(r) == hash(q)
+        assert copy.copy(q) == q and copy.deepcopy(q) == q
+        assert copy.deepcopy([q, {"k": q}]) == [q, {"k": q}]
+    # The unpickled ring is the same ring, so polynomials from different pickles still combine
+    assert pickle.loads(pickle.dumps(p)) + p == p + p
+    assert pickle.loads(pickle.dumps(ring)) == ring and hash(pickle.loads(pickle.dumps(ring))) == hash(ring)
 
 
 @needs_hyprat

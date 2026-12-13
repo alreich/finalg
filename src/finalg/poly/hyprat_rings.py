@@ -22,18 +22,28 @@ fraction without parentheses is also accepted when parsing.  Rings that are not
 signed join their terms with '+', so a negative coefficient is written (-1).
 The names i, j and k, as far as the ring has them, cannot be the variable.
 
-hyprat's Hy objects cannot yet be pickled or copied (hyprat 0.2.0), so neither
-can polynomials over HyRing.
+Coefficients are read by hyprat's Hy.parse and Hu.parse, so they may have decimals
+and exponents ((1.5e-3+2e1j)).  White space is allowed only at the ends and around
++ and -, not inside a number (so not around / or in an exponent) and not between a
+coefficient and its unit; this module checks that itself, so the error does not
+depend on how forgiving the installed hyprat is.
+
+This needs a hyprat whose Hy.parse(text, signs=...) reads the text at the rank given
+by signs, so that the quaternion (j), as str writes it, is not taken for the complex
+unit; older releases (0.2.0) lack that and are refused with an ImportError.
 """
 
 import re
 from fractions import Fraction
 from numbers import Integral, Rational
 
-from finalg.poly.rings import CoefficientRing, IntegerRing, RationalRing, register_inference, tidy
+from finalg.poly.rings import CoefficientRing, IntegerRing, RationalRing, register_inference
 
 _RATIONAL = re.compile(r"\d+(?:/\d+)?")
 _FRACTION = re.compile(r"(\d+)/(\d+)")
+
+
+_CHECKED = []   # Holds the hyprat module once it is known to be new enough
 
 
 def _hyprat():
@@ -43,6 +53,17 @@ def _hyprat():
     except ImportError as error:
         raise ImportError("Polynomials over hypercomplex numbers need the hyprat "
                           "package, https://github.com/alreich/hyper_rationals") from error
+    if not _CHECKED or _CHECKED[0] is not hyprat:
+        try:
+            new_enough = hyprat.Hy.parse("(j)", signs=(-1, -1)).rank == 2
+        except (ValueError, TypeError):
+            new_enough = False
+        if not new_enough:
+            raise ImportError("This hyprat is too old for polynomials over hypercomplex "
+                              "numbers: Hy.parse(text, signs=...) must read the text at the "
+                              "rank of signs.  Install the current "
+                              "https://github.com/alreich/hyper_rationals")
+        _CHECKED[:] = [hyprat]
     return hyprat
 
 
@@ -50,41 +71,21 @@ def _unit_names(rank: int) -> frozenset:
     return frozenset({1: ("j",), 2: ("i", "j", "k")}[rank])
 
 
-_QUATERNION_TERM = re.compile(r"([+-]?)(\d+(?:/\d+)?)?([ijk]?)")
+def _normalize(text: str) -> str:
+    """The text of one element with the allowed white space removed.
 
-
-def _quaternion_coordinates(text: str) -> list:
-    """The four rational coordinates of text such as (1/2-3i+j-2k)."""
-    if not (text.startswith("(") and text.endswith(")")) or len(text) < 3:
-        raise ValueError(f"Not a quaternion: {text!r}")
-    body = text[1:-1]
-    coordinates = [Fraction(0)] * 4
-    position = 0
-    while position < len(body):
-        match = _QUATERNION_TERM.match(body, position)
-        sign, number, unit = match.groups()
-        if match.end() == position or (not number and not unit):
-            raise ValueError(f"Not a quaternion: {text!r}")
-        if position > 0 and not sign:
-            raise ValueError(f"Not a quaternion: {text!r}")
-        value = Fraction(number) if number else Fraction(1)
-        coordinates["1ijk".index(unit or "1")] += -value if sign == "-" else value
-        position = match.end()
-    return coordinates
-
-
-def _check_shape(text: str) -> None:
-    """Reject malformed element text, whatever the installed hyprat accepts.
-
-    Older hyprat versions silently repaired some malformed text ('1 2j' read as
-    12j, '1+' as 1, '1++2j' as 1+2j).  White space is allowed only at the ends,
-    just inside the outer parentheses, and around + - and / (tidy() has already
-    removed it there); every sign must be followed by a number or a unit.
+    White space may be at the ends and around + and -, nowhere else: not inside a
+    number (so not around / or inside an exponent, where closing the gap would turn
+    '1e - 3' into 1e-3) and not between a coefficient and its unit, where closing it
+    would turn '1 2j' into 12j.  Every sign must be followed by a number or a unit.
+    Older hyprat versions silently repaired some of this, so it is checked here.
     """
-    body = text[1:-1].strip() if text.startswith("(") and text.endswith(")") else text
-    if not body or re.search(r"\s", body) or re.search(r"[+-]\s*$", body) or re.search(r"[+-]\s*[+-]", body):
-        raise ValueError(f"{text!r} is not a well-formed element: white space is only "
-                         "allowed around +, - and /, and every sign needs a number or unit after it")
+    body = re.sub(r"(?<!\d[eE])\s*([+-])\s*", r"\1", text.strip())
+    if not body or re.search(r"\s", body) or re.search(r"[+-]$", body) or re.search(r"[+-][+-]", body):
+        raise ValueError(f"{text!r} is not a well-formed element: white space is only allowed at "
+                         "the ends and around + and -, and every sign needs a number or unit "
+                         "after it")
+    return body
 
 
 class _HyprationalRing(CoefficientRing):
@@ -109,12 +110,7 @@ class _HyprationalRing(CoefficientRing):
                 return
 
     def parse(self, text: str):
-        if re.search(r"\d[eE](\s+[+-]|[+-]\s)", text):
-            # tidy() would close the gap and make an exponent of it: '1e - 3j'
-            raise ValueError(f"{text!r} is not an element of {self!r}: white space "
-                             "is not allowed inside an exponent")
-        text = tidy(text)
-        _check_shape(text)
+        text = _normalize(text)
         try:
             return self._parse("(" + text + ")")
         except (ValueError, TypeError, ZeroDivisionError):
@@ -200,13 +196,9 @@ class HyRing(_HyprationalRing):
         return symbol in _unit_names(self._rank)
 
     def _parse(self, text: str):
-        hy = _hyprat().Hy
-        if self._rank == 1:
-            return hy.parse(text, signs=self._signs)
-        # Rank 2: hyprat's Hy.parse reads the rank off the highest unit in the text, so
-        # it would read the quaternion (j), which is what str writes, as the complex
-        # unit.  Read the quaternion labels i, j, k directly instead.
-        return hy.from_array(_quaternion_coordinates(text), signs=self._signs)
+        # The number of signs is the rank, so the quaternion (j) is not read as the
+        # complex unit, which is also written j.
+        return _hyprat().Hy.parse(text, signs=self._signs)
 
     def contains(self, other) -> bool:
         if isinstance(other, (IntegerRing, RationalRing)):

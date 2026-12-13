@@ -542,3 +542,123 @@ def test_hurwitz_polynomials_pickle_and_copy():
     import pickle
     p = Poly([_hy().Hu(1, 2, 3, 4), 1])
     assert pickle.loads(pickle.dumps(p)) == p and copy.deepcopy(p) == p
+
+
+# ---------------- Phase 4: division, derivative, from_roots ----------------
+
+def _check_division(ring, make, units, count=30, seed=17):
+    rng = random.Random(seed)
+    for _ in range(count):
+        d = Poly({**{i: make(rng) for i in range(rng.randint(0, 3))}, 3: rng.choice(units)}, ring=ring)
+        d = Poly(dict(d.items()), ring=ring)
+        p = _random_polys(ring, make, 1, seed=rng.randint(0, 999))[0]
+        for side in ("right", "left"):
+            q, r = p.divmod(d, side=side)
+            assert r.degree < d.degree
+            assert (q * d + r if side == "right" else d * q + r) == p
+        assert divmod(p, d) == p.divmod(d)
+
+
+def test_qq_and_rr_division():
+    p, d = Poly([F(1, 2), 1, 3]), Poly([1, F(2, 3)])
+    assert QQ.inverse(F(2, 3)) == F(3, 2) and QQ.inverse(0) is None
+    q, r = divmod(p, d)
+    assert q * d + r == p and r.degree < 1
+    assert p // Poly([F(1, 2)], ring=QQ) == Poly([1, 2, 6], ring=QQ)       # constants divide exactly
+    pr = Poly([1.5, -2.0, 4.0])
+    q, r = divmod(pr, Poly([0.1, 3.0]))
+    assert r.degree < 1 and abs((q * Poly([0.1, 3.0]) + r - pr)(1.7)) < 1e-9
+    assert Poly([1.0, 2.0]) // Poly([3.0]) == Poly([1 / 3, 2 / 3])
+    assert RR.inverse(0.0) is None and RR.inverse(4.0) == 0.25 and RR.inverse(5e-324) is None
+    with pytest.raises(ZeroDivisionError):
+        pr // Poly([0.0])
+
+
+def test_qq_derivative_and_from_roots():
+    assert Poly([F(1, 2), F(1, 3), 1]).derivative() == Poly([F(1, 3), 2])
+    p = Poly.from_roots([F(1, 2), F(-1, 3)])
+    assert p.ring == QQ and p(F(1, 2)) == 0 and p(F(-1, 3)) == 0
+    r = Poly.from_roots([0.5, 2.0])
+    assert r.ring == RR and abs(r(0.5)) < 1e-12 and abs(r(2.0)) < 1e-12
+
+
+@needs_gint
+def test_gaussian_division():
+    Zi = _gint().Zi
+    I = Zi(0, 1)
+    assert ZI.inverse(Zi(2)) is None and ZI.inverse(I) == -I and ZI.inverse(Zi(0)) is None
+    assert QI.inverse(Zi(2)) is not None and ZI.is_unit(Zi(1)) and not ZI.is_unit(Zi(1, 1))
+    _check_division(ZI, lambda rng: Zi(rng.randint(-3, 3), rng.randint(-3, 3)), [Zi(1), -Zi(1), I, -I])
+    p = Poly([Zi(1, 2), 3, Zi(0, 3)])
+    q, r = divmod(p, Poly([I, 1]))
+    assert q * Poly([I, 1]) + r == p
+    with pytest.raises(ValueError):
+        p // Poly([Zi(1, 1), 1, Zi(2)])             # leading Zi(2) is not a unit
+    Qi = _gint().Qi
+    d = Poly([1, Qi(1, 1)], ring=QI)
+    q, r = divmod(Poly([1, 2, 3], ring=QI), d)
+    assert q * d + r == Poly([1, 2, 3], ring=QI)
+
+
+@needs_gint
+def test_gaussian_derivative_and_from_roots():
+    Zi = _gint().Zi
+    assert Poly([Zi(1, 1), Zi(0, 1), Zi(2)]).derivative() == Poly([Zi(0, 1), Zi(4)])
+    p = Poly.from_roots([Zi(0, 1), Zi(1, 1)])
+    assert p.ring == ZI and p(Zi(0, 1)) == 0 and p(Zi(1, 1)) == 0
+
+
+@needs_hyprat
+def test_hyprat_division_quaternions_noncommutative():
+    hy = _hy()
+    ring = HyRing((-1, -1))
+    Hy = hy.Hy
+
+    def make(rng):
+        return Hy.from_array([rng.randint(-2, 2) for _ in range(4)])
+
+    units = [Hy.from_array(c) for c in ([1, 0, 0, 0], [0, 1, 0, 0], [1, 1, 0, 0], [2, 1, 3, 1])]
+    _check_division(ring, make, units)
+    assert ring.inverse(Hy.from_array([0, 0, 0, 0])) is None
+    a = Hy.from_array([1, 2, 3, 4])
+    assert a * ring.inverse(a) == ring.one and ring.inverse(a) * a == ring.one
+    # left and right division differ for a noncommutative ring
+    p = Poly([Hy.from_array([1, 2, 0, 1]), Hy.from_array([0, 1, 1, 0]), Hy.from_array([1, 0, 1, 2])], ring=ring)
+    d = Poly([Hy.from_array([0, 1, 0, 0]), Hy.from_array([0, 0, 1, 0])], ring=ring)
+    assert p.divmod(d) != p.divmod(d, side="left")
+    # from_roots follows the order given; the last root is a root under left evaluation
+    i, j = Hy.from_array([0, 1, 0, 0]), Hy.from_array([0, 0, 1, 0])
+    f = Poly.from_roots([i, j], ring=ring)
+    assert f == (Poly.variable(ring) - i) * (Poly.variable(ring) - j)
+    assert f.evaluate(j, coefficients="left") == 0
+    assert Poly([i, j, 1], ring=ring).derivative() == Poly([j, 2], ring=ring)
+
+
+@needs_hyprat
+def test_hyprat_split_algebra_zero_divisors_are_not_units():
+    hy = _hy()
+    split = HyRing((1,))
+    Hy = hy.Hy
+    zd = Hy.parse("1+j", signs=(1,))                 # (1+j)(1-j) = 0 in the split-complex numbers
+    assert split.inverse(zd) is None and not split.is_unit(zd)
+    p = Poly([1, 2, zd], ring=split)
+    with pytest.raises(ValueError):
+        Poly([1, 1, 1], ring=split) // p
+    assert split.is_unit(Hy.parse("2", signs=(1,)))
+
+
+@needs_hyprat
+def test_hurwitz_division():
+    hy = _hy()
+    Hu = hy.Hu
+    assert HU.inverse(Hu(0, 1, 0, 0)) == Hu(0, 1, 0, 0).conjugate()
+    assert HU.inverse(Hu(1, 1, 0, 0)) is None and HU.inverse(Hu(2, 0, 0, 0)) is None
+    half = Hu(F(1, 2), F(1, 2), F(1, 2), F(1, 2))
+    assert HU.inverse(half) == half.conjugate() and half * HU.inverse(half) == HU.one
+
+    def make(rng):
+        return Hu(rng.randint(-2, 2), rng.randint(-2, 2), rng.randint(-2, 2), rng.randint(-2, 2))
+
+    _check_division(HU, make, [Hu(1, 0, 0, 0), Hu(0, 1, 0, 0), half, Hu(0, 0, -1, 0)])
+    with pytest.raises(ValueError):
+        Poly([1, 2, 3], ring=HU) // Poly([1, Hu(2, 0, 0, 0)], ring=HU)

@@ -107,6 +107,31 @@ class CoefficientRing(ABC):
                 a = a + a
         return result
 
+    def inverse(self, a):
+        """The two-sided multiplicative inverse of the element a, or None if a has
+        none (so a is not a unit).  Used to divide polynomials, which needs the leading
+        coefficient of the divisor to be a unit.
+
+        The default searches a finite ring; the ring of numbers and the like override
+        it.  A ring that is not finite and does not override it raises
+        NotImplementedError."""
+        if self.one is None:
+            return None
+        elements = self.elements
+        if elements is None:
+            raise NotImplementedError(f"{self!r} does not say which of its elements have "
+                                      f"inverses, so polynomials over it cannot be divided")
+        cache = self.__dict__.setdefault("_inverse_cache", {})
+        key = self.format(a)
+        if key not in cache:
+            one = self.one
+            cache[key] = next((b for b in elements if a * b == one and b * a == one), None)
+        return cache[key]
+
+    def is_unit(self, a) -> bool:
+        """True if the element a has a two-sided multiplicative inverse."""
+        return self.inverse(a) is not None
+
     def literal(self, a) -> str:
         """Python source for the element a, in a form that coerce() accepts."""
         return repr(a)
@@ -233,6 +258,9 @@ class IntegerRing(CoefficientRing):
     def int_multiple(self, n: int, a: int) -> int:
         return n * a
 
+    def inverse(self, a: int):
+        return a if a in (1, -1) else None      # The units are 1 and -1, each its own inverse
+
     @property
     def is_signed(self) -> bool:
         return True
@@ -307,6 +335,9 @@ class RationalRing(CoefficientRing):
 
     def int_multiple(self, n: int, a: Fraction) -> Fraction:
         return n * a
+
+    def inverse(self, a: Fraction):
+        return None if a == 0 else 1 / a
 
     @property
     def is_signed(self) -> bool:
@@ -401,6 +432,12 @@ class FloatRing(CoefficientRing):
 
     def int_multiple(self, n: int, a: float) -> float:
         return n * a
+
+    def inverse(self, a: float):
+        if a == 0:
+            return None
+        result = 1.0 / a
+        return result if result - result == 0 else None      # Not infinity: a is tiny
 
     @property
     def is_signed(self) -> bool:

@@ -13,6 +13,11 @@ True
 >>> q = Poly(['1', '2'], ring=z4)
 >>> q ** 2                                         # 2 is a zero divisor in Z4
 Poly(['1'], ring=FinalgRing(<R4>))
+>>> q, r = divmod(Poly([-6, 1, 1, 1]), Poly([1, 1]))   # p == q*d + r, deg r < deg d
+>>> print(q, '|', r)
+1 + x^2 | -7
+>>> print(Poly.from_roots([1, 2, 3]).derivative())
+11 - 12*x + 3*x^2
 """
 
 from finalg.poly.rings import (CoefficientRing, IntegerRing, RationalRing, FloatRing, ZZ, QQ, RR,

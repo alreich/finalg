@@ -192,6 +192,15 @@ class HyRing(_HyprationalRing):
     def int_multiple(self, n: int, a):
         return a * n
 
+    def inverse(self, a):
+        # Hy raises ZeroDivisionError for the zero divisors, which have no inverse (a
+        # nonzero element of a split algebra can be one).  "is_unit" in hyprat means a
+        # basis unit, not an invertible element, so it is not used here.
+        try:
+            return self.coerce(a.inverse())
+        except ZeroDivisionError:
+            return None
+
     def reserves(self, symbol: str) -> bool:
         return symbol in _unit_names(self._rank)
 
@@ -250,6 +259,11 @@ class HuRing(_HyprationalRing):
 
     def int_multiple(self, n: int, a):
         return a * n
+
+    def inverse(self, a):
+        # The Hurwitz units are the 24 elements of norm 1, and their inverses are
+        # their conjugates
+        return a.conjugate() if a.is_unit() else None
 
     def reserves(self, symbol: str) -> bool:
         return symbol in _unit_names(2)

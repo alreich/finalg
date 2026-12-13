@@ -54,6 +54,14 @@ class _GaussianRing(CoefficientRing):
     def int_multiple(self, n: int, a):
         return a * n
 
+    def inverse(self, a):
+        # gint gives the inverse of a Gaussian integer as a Zi exactly when it is a unit
+        try:
+            result = a.inverse()
+        except ZeroDivisionError:
+            return None
+        return result if self.is_element(result) else None
+
     def reserves(self, symbol: str) -> bool:
         return symbol == _gint().Zi.get_unit_symbol()
 

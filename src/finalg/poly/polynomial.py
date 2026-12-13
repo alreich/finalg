@@ -37,6 +37,16 @@ class Poly:
     times a polynomial is the n-fold sum, which exists even in rings without a
     multiplicative identity.  Because scalars need not commute with the
     coefficients, c * p and p * c can differ.
+
+    Division
+    --------
+    divmod(p, d), p // d and p % d divide with remainder, and need the leading
+    coefficient of d to be a unit of the ring (so ZZ[x] polynomials can be divided
+    by monic ones, or by -x + 3, but not by 2*x + 1).  They give the quotient q and the
+    remainder r with p == q * d + r and deg r < deg d, and they are unique.  Over a
+    noncommutative ring the divisor can also stand on the left of the quotient,
+    p == d * q + r; p.divmod(d, side="left") gives that division (as Julia's d \\ p
+    does, while "right", the default, is p / d).
     """
 
     __slots__ = ("_terms", "_ring", "_var")
@@ -291,6 +301,128 @@ class Poly:
             n >>= 1
             if n:
                 base = base._times(base)
+        return result
+
+    # ---------------- Division ----------------
+
+    def divmod(self, divisor, side: str = "right"):
+        """The quotient and remainder (q, r) of dividing by divisor, which is a
+        polynomial or a ring element: deg r < deg divisor, and, for side="right"
+        (the default), self == q * divisor + r.  For side="left" the divisor
+        stands on the left of the quotient: self == divisor * q + r.  The two agree
+        over a commutative ring.
+
+        The leading coefficient of the divisor must be a unit of the ring, which
+        makes the quotient and remainder unique; otherwise a ValueError is raised.
+        Dividing by zero raises ZeroDivisionError.  Over floating-point numbers the
+        identity holds only up to rounding, but the degree of the remainder is
+        always smaller than that of the divisor.
+        """
+        if side not in ("left", "right"):
+            raise ValueError(f"side must be 'left' or 'right', not {side!r}")
+        divisor = self._operand(divisor)
+        if divisor is NotImplemented:
+            raise TypeError(f"Cannot divide a polynomial by {type(divisor).__name__}")
+        return self._divide(divisor, side)
+
+    def _divide(self, divisor, side):
+        ring = self._ring
+        var = self._result_var(divisor)
+        if divisor.is_zero():
+            raise ZeroDivisionError("polynomial division by zero")
+        lead = divisor.leading_coefficient
+        inverse = ring.inverse(lead)
+        if inverse is None:
+            raise ValueError(f"Cannot divide: the leading coefficient {ring.format(lead)} of "
+                             f"the divisor is not a unit of {ring!r}")
+        m = divisor.degree
+        divisor_terms = [(j, b) for j, b in divisor._terms.items() if j != m]
+        quotient, remainder = {}, dict(self._terms)
+        while remainder and max(remainder) >= m:
+            n = max(remainder)
+            a = remainder.pop(n)        # The leading term goes away exactly, even if a
+            c = a * inverse if side == "right" else inverse * a      # float rounds
+            k = n - m
+            quotient[k] = c
+            for j, b in divisor_terms:  # Subtract (c x**k) * divisor, or divisor * (c x**k)
+                t = c * b if side == "right" else b * c
+                degree = j + k
+                value = remainder[degree] - t if degree in remainder else -t
+                if ring.is_zero(value):
+                    remainder.pop(degree, None)
+                else:
+                    remainder[degree] = value
+        return self._new(quotient, var), self._new(remainder, var)
+
+    def __divmod__(self, other):
+        other = self._operand(other)
+        if other is NotImplemented:
+            return NotImplemented
+        return self._divide(other, "right")
+
+    def __rdivmod__(self, other):
+        other = self._operand(other)
+        if other is NotImplemented:
+            return NotImplemented
+        return other._divide(self, "right")
+
+    def __floordiv__(self, other):
+        result = self.__divmod__(other)
+        return result if result is NotImplemented else result[0]
+
+    def __rfloordiv__(self, other):
+        result = self.__rdivmod__(other)
+        return result if result is NotImplemented else result[0]
+
+    def __mod__(self, other):
+        result = self.__divmod__(other)
+        return result if result is NotImplemented else result[1]
+
+    def __rmod__(self, other):
+        result = self.__rdivmod__(other)
+        return result if result is NotImplemented else result[1]
+
+    # ---------------- Calculus and roots ----------------
+
+    def derivative(self, n: int = 1):
+        """The formal n-th derivative with respect to the variable, sum of
+        i*a_i*x**(i-1) for n = 1.  It needs no division, so it exists over every ring,
+        and it obeys the product rule (p*q)' = p'*q + p*q', because the variable
+        commutes with the coefficients.  Over a ring in which the integer i is
+        zero, a power of the variable can have the derivative zero."""
+        if not isinstance(n, Integral) or n < 0:
+            raise ValueError(f"The order of the derivative must be a non-negative integer, "
+                             f"not {n!r}")
+        n = int(n)
+        terms = {}
+        for degree, a in self._terms.items():
+            if degree >= n:
+                factor = 1                        # degree * (degree - 1) * ... * (degree - n + 1)
+                for i in range(degree, degree - n, -1):
+                    factor *= i
+                terms[degree - n] = self._ring.int_multiple(factor, a)
+        return self._new(terms)
+
+    @classmethod
+    def from_roots(cls, roots, ring: CoefficientRing = None, var: str = "x"):
+        """The polynomial (x - r1)*(x - r2)*...*(x - rn), multiplied in this order.
+
+        With no roots it is 1.  The ring must have a multiplicative identity; if
+        it is omitted it is inferred from the roots.  Over a commutative ring
+        every ri is a root of the result.  Over a noncommutative ring the order
+        matters, and only the last root rn is certain to be one (in the sense that
+        p.evaluate(rn) is zero, the evaluation that puts rn to the right of the
+        coefficients), because evaluation does not respect products there.
+        """
+        roots = list(roots)
+        ring = infer_ring(roots) if ring is None else ring
+        result = cls({0: 1}, ring=ring, var=var) if ring.one is not None else None
+        if result is None:
+            raise ValueError(f"{ring!r} has no multiplicative identity, so (x - r) is not "
+                             f"a polynomial over it")
+        x = cls.variable(ring, var)
+        for r in roots:
+            result = result * (x - ring.coerce(r))
         return result
 
     # ---------------- Evaluation ----------------

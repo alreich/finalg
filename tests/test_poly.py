@@ -366,3 +366,186 @@ def test_integer_repr_round_trip():
 def test_top_level_exports():
     assert finalg.Poly is Poly
     assert finalg.FinalgRing is FinalgRing
+
+
+# ---------------- Phase 4: division, derivative, from_roots ----------------
+
+def _unit_leading(ring, rng, max_degree=3):
+    """A random nonzero polynomial whose leading coefficient is a unit, or None."""
+    elements = [-1, 0, 1, 2, 3] if ring == ZZ else list(ring.elements)
+    units = [a for a in elements if ring.one is not None and ring.is_unit(a)]
+    if not units:
+        return None
+    degree = rng.randint(0, max_degree)
+    terms = {i: rng.choice(elements) for i in range(degree)}
+    terms[degree] = rng.choice(units)
+    return Poly(terms, ring=ring)
+
+
+@pytest.mark.parametrize("ring", ALL_RINGS, ids=_ring_id)
+def test_division_identities(ring):
+    rng = random.Random(21)
+    tried = 0
+    for _ in range(60):
+        d = _unit_leading(ring, rng)
+        if d is None:
+            break
+        p = _random_poly(ring, rng, 6)
+        for side in ("right", "left"):
+            q, r = p.divmod(d, side=side)
+            assert r.degree < d.degree
+            assert (q * d + r if side == "right" else d * q + r) == p
+        q, r = divmod(p, d)
+        assert (q, r) == p.divmod(d) and p // d == q and p % d == r
+        tried += 1
+    assert tried or ring is NO_ONE or ring.one is None
+
+
+def test_division_unique_and_exact():
+    p, d = Poly([-6, 1, 1, 1]), Poly([1, 1])
+    q, r = divmod(p, d)
+    assert q == Poly([1, 0, 1]) and r == Poly([-7])
+    assert q * d + r == p
+    assert (p * d) // d == p and (p * d) % d == 0
+    assert Poly([1, 2, 3]) // Poly([0, 1]) == Poly([2, 3])
+    assert Poly([1, 2, 3]) % Poly([0, 1]) == Poly([1])
+    assert Poly([1, 2]) // Poly([1, 0, 1]) == 0       # lower degree dividend
+
+
+def test_division_by_constants_terminates_and_stays_integral():
+    p = Poly([4, -6, 8])
+    q, r = divmod(p, Poly([-1]))
+    assert q == -p and r == 0 and all(type(c) is int for _, c in q.items())
+    assert p // 1 == p and p % 1 == 0
+    with pytest.raises(ValueError):
+        p // 2                                   # 2 is not a unit of ZZ: no silent floats
+    with pytest.raises(ValueError):
+        Poly([1, 2, 3]) // Poly([1, 2])
+    with pytest.raises(ZeroDivisionError):
+        p // 0
+    with pytest.raises(ZeroDivisionError):
+        divmod(p, Poly([]))
+    with pytest.raises(ZeroDivisionError):
+        p % Poly([0])
+
+
+def test_division_scalar_operands_and_variables():
+    p = Poly([1, 2, 3], var="t")
+    q, r = divmod(p, Poly([1, 1], var="t"))
+    assert q.var == "t" and r.var == "t"
+    assert (5 // Poly([1])) == 5 and divmod(7, Poly([1])) == (Poly([7]), Poly([]))
+    assert 7 % Poly([1, 1]) == 7 and 7 // Poly([1, 1]) == 0
+    with pytest.raises(TypeError):
+        p.divmod("junk")
+    with pytest.raises(TypeError):
+        p // object()
+    with pytest.raises(ValueError):
+        p.divmod(Poly([1]), side="up")
+
+
+def test_division_noncommutative_sides_differ():
+    ring = MATRIX
+    elems = list(ring.elements)
+    rng = random.Random(3)
+    found = False
+    for _ in range(200):
+        a = rng.choice([e for e in elems if ring.is_unit(e)])
+        b = rng.choice(elems)
+        p = Poly({3: rng.choice(elems), 2: rng.choice(elems), 0: b}, ring=ring)
+        d = Poly({1: a, 0: rng.choice(elems)}, ring=ring)
+        qr, rr = p.divmod(d)
+        ql, rl = p.divmod(d, side="left")
+        assert qr * d + rr == p and d * ql + rl == p
+        found = found or (qr, rr) != (ql, rl)
+    assert found
+
+
+def test_division_zero_divisor_rings():
+    Z6 = FinalgRing(generate_algebra_mod_n(6))
+    d = Poly([1, 5], ring=Z6)                     # leading 5 is a unit mod 6
+    p = Poly([1, 2, 3, 4], ring=Z6)
+    q, r = divmod(p, d)
+    assert q * d + r == p and r.degree < 1
+    with pytest.raises(ValueError):
+        p // Poly([1, 2], ring=Z6)                # 2 is a zero divisor
+    with pytest.raises(ValueError):
+        p // Poly([1, 3], ring=Z6)
+
+
+def test_division_ring_without_identity():
+    a = NO_ONE.elements[1]
+    p = Poly([a, a, a], ring=NO_ONE)
+    with pytest.raises(ValueError):
+        p // Poly([a], ring=NO_ONE)
+
+
+@pytest.mark.parametrize("ring", ALL_RINGS, ids=_ring_id)
+def test_ring_inverse_and_is_unit(ring):
+    if ring == ZZ:
+        return                                   # covered by test_zz_inverse...
+    if ring.one is None:
+        assert all(ring.inverse(a) is None for a in ring.elements)
+        return
+    for a in ring.elements:
+        b = ring.inverse(a)
+        if b is None:
+            assert not ring.is_unit(a)
+            assert not any(a * c == ring.one and c * a == ring.one for c in ring.elements)
+        else:
+            assert ring.is_unit(a) and a * b == ring.one and b * a == ring.one
+    assert ring.inverse(ring.one) == ring.one
+
+
+def test_zz_inverse_and_custom_infinite_ring_error():
+    assert [ZZ.inverse(a) for a in (2, 1, -1, 0)] == [None, 1, -1, None]
+    from finalg.poly import CoefficientRing
+
+    class Infinite(CoefficientRing):
+        zero, one, is_commutative = 0, 1, True
+        elements = None
+
+        def is_element(self, a):
+            return True
+
+        def coerce(self, a):
+            return a
+
+    with pytest.raises(NotImplementedError):
+        Infinite().inverse(3)
+
+
+@pytest.mark.parametrize("ring", ALL_RINGS, ids=_ring_id)
+def test_derivative_laws(ring):
+    rng = random.Random(8)
+    for _ in range(30):
+        p, q = _random_poly(ring, rng, 5), _random_poly(ring, rng, 5)
+        assert (p + q).derivative() == p.derivative() + q.derivative()
+        assert p.derivative(0) == p
+        assert p.derivative(2) == p.derivative().derivative()
+        if ring.is_commutative:
+            assert (p * q).derivative() == p.derivative() * q + p * q.derivative()
+        assert p.derivative(p.degree + 1).is_zero()
+
+
+def test_derivative_values_and_errors():
+    p = Poly([1, 2, 3, 4])
+    assert p.derivative() == Poly([2, 6, 12])
+    assert p.derivative(2) == Poly([6, 24]) and p.derivative(3) == Poly([24])
+    assert Poly([5]).derivative().is_zero() and Poly([]).derivative().is_zero()
+    assert Poly([1, 1, 1, 1, 1], ring=F5).derivative() == Poly([1, 2, 3, 4], ring=F5)
+    assert Poly([0, 0, 0, 0, 0, 1], ring=F5).derivative().is_zero()    # x^5 in char 5
+    assert Poly([1, 2, 3], var="t").derivative().var == "t"
+    with pytest.raises(ValueError):
+        p.derivative(-1)
+
+
+def test_from_roots():
+    assert Poly.from_roots([1, 2, 3]) == Poly([-6, 11, -6, 1])
+    assert Poly.from_roots([]) == Poly([1])
+    p = Poly.from_roots([2, -1], var="t")
+    assert p.var == "t" and p.ring == ZZ and p(2) == 0 and p(-1) == 0
+    assert Poly.from_roots([1, 2], ring=Z4) == Poly([2, 1, 1], ring=Z4)
+    q = Poly.from_roots([1, 1, 1])
+    assert q.derivative(2)(1) == 0 and q == Poly([-1, 3, -3, 1])
+    with pytest.raises(ValueError):
+        Poly.from_roots([2], ring=NO_ONE)

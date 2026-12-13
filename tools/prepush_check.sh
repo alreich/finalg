@@ -34,11 +34,19 @@
 # Skip it once with `git push --no-verify`.  Hooks are not part of the repository, so
 # each clone needs this once.
 #
+# Python versions: with uv installed (brew install uv, or pipx install uv) every
+# requested version is fetched on demand.  Without uv the script needs python3.10,
+# python3.13, ... on the PATH; a version that is missing is replaced by the default
+# python3, with a warning and a note in the summary, so the check still runs (the
+# important part, an environment without gint and hyprat, does not depend on the
+# version).
+#
 # Environment: FINALG_CI_CACHE=dir for the environments; FINALG_CI_NO_UV=1 to use
 # python -m venv and pip even when uv is installed.  Keep the version lists below in
 # step with .github/workflows/ci.yml.
 
 set -uo pipefail
+export PIP_DISABLE_PIP_VERSION_CHECK=1      # No "a new release of pip is available" notices
 
 PLAIN_DEFAULT=(3.10)
 OPTIONAL_DEFAULT=(3.13)
@@ -103,7 +111,12 @@ pip_install() {            # pip_install <python> args...
 
 results=(); failed=0
 run_job() {                # run_job <plain|optional> <version>
-  local job=$1 version=$2 dir py label="$1 / python $2" status=ok
+  local job=$1 version=$2 dir py label="$1 / python $2" status=ok note=""
+  if [ "$use_uv" = 0 ] && [ "$version" != default ] && ! command -v "python$version" >/dev/null 2>&1; then
+    note="python$version not found; ran on python3 $(python3 -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null)"
+    echo "warning: $note (install uv to test every Python version)"
+    version=default
+  fi
   dir=$cache/$job-$version
   echo; echo "=== $label ==="
   if ! make_env "$dir" "$version"; then results+=("FAIL  $label (could not create the environment)"); failed=1; return; fi
@@ -128,7 +141,9 @@ run_job() {                # run_job <plain|optional> <version>
   else
     ( cd "$work/src" && "$py" -m pytest "${OPTIONAL_TESTS[@]}" -q -rs -p no:cacheprovider ) || status=tests
   fi
-  if [ "$status" = ok ]; then results+=("ok    $label"); else results+=("FAIL  $label"); failed=1; fi
+  if [ "$status" != ok ]; then results+=("FAIL  $label${note:+  [$note]}"); failed=1
+  elif [ -n "$note" ]; then results+=("ok*   $label  [$note]")
+  else results+=("ok    $label"); fi
 }
 
 for v in "${plain[@]}"; do run_job plain "$v"; done
@@ -136,5 +151,6 @@ for v in "${optional[@]}"; do run_job optional "$v"; done
 
 echo; echo "=== summary (HEAD $(git -C "$repo" rev-parse --short HEAD)) ==="
 printf '%s\n' "${results[@]}"
+case " ${results[*]} " in *"ok*"*) echo "(ok* = passed, but on another Python version than requested)" ;; esac
 if [ "$failed" = 0 ]; then echo "all checks passed"; else echo "FAILED: fix before pushing (CI would fail)"; fi
 exit "$failed"

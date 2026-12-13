@@ -74,6 +74,25 @@ class CoefficientRing(ABC):
         """A tuple of all of the elements, if the ring is finite; otherwise None."""
         return None
 
+    @property
+    def is_exact(self) -> bool:
+        """False if arithmetic rounds (floating point), so that algorithms which need
+        exact zero tests, such as the Euclidean algorithm, are not meaningful."""
+        return True
+
+    @property
+    def is_field(self) -> bool:
+        """True if the ring is a commutative ring with 1 != 0 in which every nonzero
+        element has an inverse.  The default decides it for a finite ring and says
+        False for any other, so an infinite ring that is a field must override this."""
+        if "_is_field" not in self.__dict__:
+            elements = self.elements
+            self.__dict__["_is_field"] = (
+                elements is not None and self.one is not None and self.is_commutative
+                and not self.is_zero(self.one)
+                and all(self.is_zero(a) or self.is_unit(a) for a in elements))
+        return self.__dict__["_is_field"]
+
     @abstractmethod
     def is_element(self, value) -> bool:
         """True if value is an element of this ring, without any conversion."""
@@ -308,6 +327,8 @@ class RationalRing(CoefficientRing):
     it yourself with Fraction(x).limit_denominator() or Fraction(x) if you mean it.
     """
 
+    is_field = True
+
     @property
     def zero(self) -> Fraction:
         return Fraction(0)
@@ -401,6 +422,9 @@ class FloatRing(CoefficientRing):
     of polynomials compares coefficients exactly.  An int is accepted wherever a
     coefficient is expected.  Not-a-number and infinity are not accepted.
     """
+
+    is_field = True
+    is_exact = False
 
     @property
     def zero(self) -> float:

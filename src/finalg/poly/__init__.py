@@ -20,6 +20,12 @@ Poly(['1'], ring=FinalgRing(<R4>))
 11 - 12*x + 3*x^2
 >>> Poly([1, 0, -2]).to_sympy()                    # NumPy and SymPy conversions
 Poly(-2*x**2 + 1, x, domain='ZZ')
+>>> print(Poly([-1, 0, 1]).gcd(Poly([2, 3, 1])))    # greatest common divisor
+1 + x
+>>> print(Poly([6, -5, 1]).roots())                 # exact roots
+[2, 3]
+>>> galois_field(2, 3).order                       # a finite field, as a finalg Field
+8
 """
 
 from finalg.poly.rings import (CoefficientRing, IntegerRing, RationalRing, FloatRing, ZZ, QQ, RR,
@@ -31,7 +37,9 @@ from finalg.poly.finalg_ring import FinalgRing
 # import gint or hyprat, which are imported only when such a ring is used.
 from finalg.poly.gint_rings import ZiRing, QiRing, ZI, QI
 from finalg.poly.hyprat_rings import HyRing, HuRing, HU
+from finalg.poly.quotient import quotient_ring, find_irreducible, galois_field
 
 __all__ = ["Poly", "CoefficientRing", "IntegerRing", "RationalRing", "FloatRing", "ZZ", "QQ",
            "RR", "FinalgRing", "ZiRing", "QiRing", "ZI", "QI", "HyRing", "HuRing", "HU",
+           "quotient_ring", "find_irreducible", "galois_field",
            "infer_ring", "register_inference"]

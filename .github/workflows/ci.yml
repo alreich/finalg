@@ -28,4 +28,4 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e .[test]
       - run: pip install "git+https://github.com/alreich/gaussian-integers" "git+https://github.com/alreich/hyper_rationals"
-      - run: pytest tests/test_poly.py tests/test_poly_text.py tests/test_poly_rings.py tests/test_poly_convert.py -rs
+      - run: pytest tests/test_poly.py tests/test_poly_text.py tests/test_poly_rings.py tests/test_poly_convert.py tests/test_poly_algebra.py -rs

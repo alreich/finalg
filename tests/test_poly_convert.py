@@ -315,3 +315,42 @@ def test_conversion_does_not_change_the_polynomial():
     p = Poly([1, 2, 3])
     p.to_sympy(), p.to_numpy()
     assert p == Poly([1, 2, 3]) and p.ring == ZZ
+
+
+def test_max_denominator_limits_float_denominators():
+    values = [0.1, 1 / 3, 0.75, 2.0]
+    exact = Poly.from_numpy(values, ring=QQ)
+    assert exact[0] == F(0.1) and exact[0].denominator == 36028797018963968
+    limited = Poly.from_numpy(values, ring=QQ, max_denominator=1000)
+    assert limited == Poly([F(1, 10), F(1, 3), F(3, 4), 2], ring=QQ)
+    assert Poly.from_numpy(values, ring=QQ, max_denominator=3)[0] == F(0)       # nearest with denominator <= 3
+    # Only floats are limited; integers and Fractions are exact
+    mixed = np.array([F(1, 7), 3], dtype=object)
+    assert Poly.from_numpy(mixed, ring=QQ, max_denominator=2) == Poly([F(1, 7), 3], ring=QQ)
+    assert Poly.from_numpy(np.polynomial.Polynomial([0.1, 0.2]), ring=QQ, max_denominator=100) == \
+        Poly([F(1, 10), F(1, 5)], ring=QQ)
+
+
+def test_max_denominator_from_sympy_and_refusals():
+    x = sympy.Symbol("x")
+    p = sympy.Poly(0.1 * x + 0.25, x)                                          # a float (RR) domain
+    assert Poly.from_sympy(p, ring=QQ, max_denominator=100) == Poly([F(1, 4), F(1, 10)], ring=QQ)
+    assert Poly.from_sympy(p, ring=QQ)[1].denominator > 10 ** 6                # exact otherwise
+    for ring in (ZZ, RR):
+        with pytest.raises(ValueError):
+            Poly.from_numpy([1.0], ring=ring, max_denominator=10)
+    with pytest.raises(ValueError):
+        Poly.from_numpy([1.0], max_denominator=10)                             # the ring would be RR
+    for bad in (0, -3, 1.5, True):
+        with pytest.raises(ValueError):
+            Poly.from_numpy([0.5], ring=QQ, max_denominator=bad)
+    with pytest.raises(ValueError):
+        Poly.from_sympy(sympy.Poly(x + 1, x), ring=ZZ, max_denominator=10)
+
+
+@needs_gint
+def test_max_denominator_for_gaussian_rationals():
+    import gint
+    q = Poly.from_numpy([0.1 + 0.25j], ring=QI, max_denominator=100)
+    assert q == Poly([gint.Qi(F(1, 10), F(1, 4))], ring=QI)
+    assert Poly.from_numpy([0.1 + 0.25j], ring=QI)[0].real.denominator > 10 ** 6

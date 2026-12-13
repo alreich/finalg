@@ -56,7 +56,7 @@ PLAIN_ALL=(3.10 3.11 3.12 3.13)       # Fallbacks, used only if ci.yml cannot be
 OPTIONAL_ALL=(3.10 3.13)
 OPTIONAL_PACKAGES=("git+https://github.com/alreich/gaussian-integers"
                    "git+https://github.com/alreich/hyper_rationals")
-OPTIONAL_TESTS=(tests/test_poly.py tests/test_poly_text.py tests/test_poly_rings.py tests/test_poly_convert.py)
+OPTIONAL_TESTS=(tests/test_poly.py tests/test_poly_text.py tests/test_poly_rings.py tests/test_poly_convert.py tests/test_poly_algebra.py)
 
 repo=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "run this inside the finalg repository" >&2; exit 2; }
 

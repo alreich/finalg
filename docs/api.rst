@@ -94,6 +94,12 @@ Construction & utilities
 .. automodule:: finalg.poly.convert
    :members:
 
+.. automodule:: finalg.poly.polyalg
+   :members:
+
+.. automodule:: finalg.poly.quotient
+   :members:
+
 .. automodule:: finalg.sympy_interop
    :members:
 

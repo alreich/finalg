@@ -150,6 +150,8 @@ class QiRing(_GaussianRing):
     wherever a coefficient is expected.
     """
 
+    is_field = True
+
     def is_element(self, value) -> bool:
         gint = _gint()
         return isinstance(value, (gint.Zi, gint.Qi))

@@ -460,6 +460,58 @@ class Poly:
     def __call__(self, x):
         return self.evaluate(x)
 
+    # ---------------- Divisors, roots, irreducibility ----------------
+
+    def monic(self):
+        """The polynomial divided by its leading coefficient, which must be a unit
+        (commutative rings only)."""
+        from finalg.poly.polyalg import monic
+        return monic(self)
+
+    def powmod(self, n: int, modulus):
+        """self ** n reduced modulo the polynomial modulus, by repeated squaring."""
+        from finalg.poly.polyalg import powmod
+        return powmod(self, n, modulus)
+
+    def gcd(self, other):
+        """The greatest common divisor: monic over a field (QQ, QI, a finite field), with
+        a positive leading coefficient over ZZ.  See finalg.poly.polyalg."""
+        from finalg.poly.polyalg import gcd
+        return gcd(self, other)
+
+    def xgcd(self, other):
+        """(g, s, t) with s*self + t*other == g == self.gcd(other), over a field."""
+        from finalg.poly.polyalg import xgcd
+        return xgcd(self, other)
+
+    def lcm(self, other):
+        """The monic least common multiple, over a field."""
+        from finalg.poly.polyalg import lcm
+        return lcm(self, other)
+
+    def roots(self, multiplicities: bool = False):
+        """The distinct roots in the ring as a list, or as a dict {root: multiplicity}.
+        Exact, over finite rings, ZZ and QQ.  See finalg.poly.polyalg."""
+        from finalg.poly.polyalg import roots
+        return roots(self, multiplicities)
+
+    def numeric_roots(self):
+        """Approximate roots, with multiplicity, of a numeric polynomial, as a NumPy array."""
+        from finalg.poly.polyalg import numeric_roots
+        return numeric_roots(self)
+
+    def is_irreducible(self) -> bool:
+        """True if irreducible, over a finite field, ZZ, QQ or QI.  See finalg.poly.polyalg."""
+        from finalg.poly.polyalg import is_irreducible
+        return is_irreducible(self)
+
+    def quotient_ring(self, max_order: int = 256, generator: str = "a"):
+        """The finalg Ring (a Field if the polynomial is irreducible over a field) of the
+        residues modulo this polynomial, R[x]/(f), for a finite commutative ring R.
+        See finalg.poly.quotient."""
+        from finalg.poly.quotient import quotient_ring
+        return quotient_ring(self, max_order, generator)
+
     # ---------------- NumPy and SymPy ----------------
 
     def to_numpy(self, kind: str = "polynomial", dtype=None):
@@ -472,11 +524,13 @@ class Poly:
         return to_numpy(self, kind, dtype)
 
     @classmethod
-    def from_numpy(cls, obj, ring: CoefficientRing = None, var: str = None):
+    def from_numpy(cls, obj, ring: CoefficientRing = None, var: str = None,
+                   max_denominator: int = None):
         """A Poly from a numpy.polynomial.Polynomial, numpy.poly1d, or an array of
-        coefficients in ascending order.  See finalg.poly.convert."""
+        coefficients in ascending order.  With ring=QQ or QI, floats convert exactly
+        unless max_denominator limits the denominators.  See finalg.poly.convert."""
         from finalg.poly.convert import from_numpy
-        return from_numpy(cls, obj, ring, var)
+        return from_numpy(cls, obj, ring, var, max_denominator)
 
     def to_sympy(self, symbol=None):
         """A sympy.Poly over the matching SymPy domain: ZZ, QQ, RR, ZZ_I, QQ_I, or
@@ -485,11 +539,13 @@ class Poly:
         return to_sympy(self, symbol)
 
     @classmethod
-    def from_sympy(cls, expression, ring: CoefficientRing = None, var: str = None):
+    def from_sympy(cls, expression, ring: CoefficientRing = None, var: str = None,
+                   max_denominator: int = None):
         """A Poly from a sympy.Poly or a SymPy expression in one symbol, over the ring
-        that matches its domain unless ring is given.  See finalg.poly.convert."""
+        that matches its domain unless ring is given.  max_denominator limits the
+        denominators of floats converted to QQ or QI.  See finalg.poly.convert."""
         from finalg.poly.convert import from_sympy
-        return from_sympy(cls, expression, ring, var)
+        return from_sympy(cls, expression, ring, var, max_denominator)
 
     # ---------------- Representation ----------------
 

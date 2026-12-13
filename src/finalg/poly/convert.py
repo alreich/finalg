@@ -93,7 +93,26 @@ def to_numpy(poly, kind: str = "polynomial", dtype=None):
         return np.polynomial.Polynomial(coefficients)
 
 
-def _from_number(value, ring):
+def _check_max_denominator(max_denominator, ring):
+    if max_denominator is None:
+        return
+    if isinstance(max_denominator, bool) or not isinstance(max_denominator, Integral) \
+            or max_denominator < 1:
+        raise ValueError(f"max_denominator must be a positive integer, not {max_denominator!r}")
+    if not isinstance(ring, (RationalRing, QiRing)):
+        raise ValueError(f"max_denominator applies only to the rings QQ and QI, not {ring!r}")
+
+
+def _rational(x, max_denominator):
+    """x as a Fraction.  A float is exact unless max_denominator is given, which makes it
+    the nearest fraction with a denominator that small.  Other numbers are exact."""
+    result = Fraction(x)
+    if max_denominator is not None and isinstance(x, float):
+        result = result.limit_denominator(max_denominator)
+    return result
+
+
+def _from_number(value, ring, max_denominator=None):
     """Convert one NumPy or Python number to an element of ring."""
     if hasattr(value, "item"):
         value = value.item()
@@ -109,7 +128,7 @@ def _from_number(value, ring):
         if isinstance(value, complex) and value.imag == 0:
             value = value.real
         try:
-            return Fraction(value)  # a float converts exactly
+            return _rational(value, max_denominator)  # a float converts exactly by default
         except (ValueError, OverflowError, TypeError) as error:
             raise ValueError(f"{value!r} is not a rational number") from error
     if isinstance(ring, FloatRing):
@@ -122,7 +141,8 @@ def _from_number(value, ring):
         gint = _gint()
         value = complex(value) if isinstance(value, (int, float, complex)) else value
         if isinstance(value, complex):
-            parts = (Fraction(value.real), Fraction(value.imag))  # exact, or ValueError below
+            parts = (_rational(value.real, max_denominator),
+                     _rational(value.imag, max_denominator))
         else:
             return ring.coerce(value)
         if isinstance(ring, ZiRing):
@@ -133,7 +153,7 @@ def _from_number(value, ring):
     return ring.coerce(value)
 
 
-def from_numpy(cls, obj, ring=None, var: str = None):
+def from_numpy(cls, obj, ring=None, var: str = None, max_denominator: int = None):
     """The Poly of a NumPy polynomial, poly1d, array or sequence of coefficients.
 
     A plain array or sequence lists the coefficients in ascending order of degree
@@ -145,7 +165,11 @@ def from_numpy(cls, obj, ring=None, var: str = None):
     ring: if omitted, integer arrays give ZZ, float arrays give RR, and object
     arrays have their ring inferred from the objects; complex arrays need a ring
     (ZI or QI).  When ring is given, each number must belong to it exactly.  Floats
-    convert to QQ exactly, so 0.1 becomes 3602879701896397/36028797018963968.
+    convert to QQ (and QI) exactly, so 0.1 becomes 3602879701896397/36028797018963968,
+    unless max_denominator is given: each float is then the nearest fraction whose
+    denominator is at most that, as Fraction.limit_denominator gives (0.1 becomes 1/10
+    for max_denominator=1000).  It applies only to the rings QQ and QI, and only to
+    floats; integers and Fractions are unchanged.
     """
     np = _numpy()
     if isinstance(obj, np.poly1d):
@@ -179,7 +203,8 @@ def from_numpy(cls, obj, ring=None, var: str = None):
             ring = RR
         else:
             ring = infer_ring(coefficients)
-    return cls([_from_number(c, ring) for c in coefficients], ring=ring, var=var)
+    _check_max_denominator(max_denominator, ring)
+    return cls([_from_number(c, ring, max_denominator) for c in coefficients], ring=ring, var=var)
 
 
 # ---------------- SymPy ----------------
@@ -266,7 +291,7 @@ def _sympy_value(c, domain):
                     f"or GF(p))")
 
 
-def from_sympy(cls, expression, ring=None, var: str = None):
+def from_sympy(cls, expression, ring=None, var: str = None, max_denominator: int = None):
     """The Poly of a sympy.Poly, or of a SymPy expression in one symbol.
 
     The ring is chosen by the SymPy domain: ZZ gives ZZ, QQ gives QQ, RR gives RR,
@@ -275,6 +300,10 @@ def from_sympy(cls, expression, ring=None, var: str = None):
     which finds its domain.  Give ring to choose another ring that holds the same
     numbers (QQ for integer coefficients, say, or a finalg ring that is Z_p); a
     number that does not belong to it is an error.  var defaults to the symbol's name.
+
+    max_denominator, for ring=QQ (or QI) and floating-point (RR) coefficients, turns each
+    float into the nearest fraction with a denominator at most that, as
+    Fraction.limit_denominator does.  Without it a float converts exactly.
     """
     sympy = _sympy()
     p = expression if isinstance(expression, sympy.Poly) else sympy.Poly(expression)
@@ -290,7 +319,8 @@ def from_sympy(cls, expression, ring=None, var: str = None):
     if domain.is_FiniteField and field is not None and field[0] != domain.mod:
         raise ValueError(f"The coefficients are modulo {domain.mod}, but {ring!r} has "
                          f"{field[0]} elements")
-    return cls([_from_sympy_value(v, ring) for v in values], ring=ring, var=var)
+    _check_max_denominator(max_denominator, ring)
+    return cls([_from_sympy_value(v, ring, max_denominator) for v in values], ring=ring, var=var)
 
 
 def _default_ring(domain):
@@ -315,7 +345,7 @@ def _default_ring(domain):
                     f"or GF(p))")
 
 
-def _from_sympy_value(value, ring):
+def _from_sympy_value(value, ring, max_denominator=None):
     field = _prime_field(ring)
     if field is not None:
         p, to_element, _ = field
@@ -323,7 +353,7 @@ def _from_sympy_value(value, ring):
             raise ValueError(f"{value!r} is not an element of Z_{p}")
         return to_element[value % p]
     if isinstance(ring, (ZiRing, QiRing)):
-        re, im = value if isinstance(value, tuple) else (Fraction(value), Fraction(0))
+        re, im = value if isinstance(value, tuple) else (_rational(value, max_denominator), Fraction(0))
         gint = _gint()
         if isinstance(ring, QiRing):
             return gint.Qi(re, im)
@@ -342,7 +372,7 @@ def _from_sympy_value(value, ring):
             value = int(value)
         return ring.coerce(value)
     if isinstance(ring, RationalRing):
-        return Fraction(value)
+        return _rational(value, max_denominator)
     if isinstance(ring, FloatRing):
         return float(value)
     return ring.coerce(value)

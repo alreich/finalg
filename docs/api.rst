@@ -91,6 +91,9 @@ Construction & utilities
 .. automodule:: finalg.poly.hyprat_rings
    :members:
 
+.. automodule:: finalg.poly.convert
+   :members:
+
 .. automodule:: finalg.sympy_interop
    :members:
 

@@ -460,6 +460,37 @@ class Poly:
     def __call__(self, x):
         return self.evaluate(x)
 
+    # ---------------- NumPy and SymPy ----------------
+
+    def to_numpy(self, kind: str = "polynomial", dtype=None):
+        """A NumPy version: a numpy.polynomial.Polynomial (kind="polynomial", the
+        default), a numpy.poly1d (kind="poly1d") or the ndarray of coefficients in
+        ascending order (kind="array").  Only numeric rings convert (ZZ, QQ, RR, ZI,
+        QI), to float64 or complex128 unless dtype says otherwise; dtype=object keeps
+        exact values.  See finalg.poly.convert."""
+        from finalg.poly.convert import to_numpy
+        return to_numpy(self, kind, dtype)
+
+    @classmethod
+    def from_numpy(cls, obj, ring: CoefficientRing = None, var: str = None):
+        """A Poly from a numpy.polynomial.Polynomial, numpy.poly1d, or an array of
+        coefficients in ascending order.  See finalg.poly.convert."""
+        from finalg.poly.convert import from_numpy
+        return from_numpy(cls, obj, ring, var)
+
+    def to_sympy(self, symbol=None):
+        """A sympy.Poly over the matching SymPy domain: ZZ, QQ, RR, ZZ_I, QQ_I, or
+        GF(p) for a finalg ring that is Z_p.  See finalg.poly.convert."""
+        from finalg.poly.convert import to_sympy
+        return to_sympy(self, symbol)
+
+    @classmethod
+    def from_sympy(cls, expression, ring: CoefficientRing = None, var: str = None):
+        """A Poly from a sympy.Poly or a SymPy expression in one symbol, over the ring
+        that matches its domain unless ring is given.  See finalg.poly.convert."""
+        from finalg.poly.convert import from_sympy
+        return from_sympy(cls, expression, ring, var)
+
     # ---------------- Representation ----------------
 
     def __str__(self):

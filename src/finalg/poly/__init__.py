@@ -18,6 +18,8 @@ Poly(['1'], ring=FinalgRing(<R4>))
 1 + x^2 | -7
 >>> print(Poly.from_roots([1, 2, 3]).derivative())
 11 - 12*x + 3*x^2
+>>> Poly([1, 0, -2]).to_sympy()                    # NumPy and SymPy conversions
+Poly(-2*x**2 + 1, x, domain='ZZ')
 """
 
 from finalg.poly.rings import (CoefficientRing, IntegerRing, RationalRing, FloatRing, ZZ, QQ, RR,

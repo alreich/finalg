@@ -21,10 +21,10 @@
 #   environments.  Use --fresh to rebuild them.
 #
 # Usage:  tools/prepush_check.sh [--quick] [--all] [--fresh] [--no-optional] [--help]
-#   (no option)   plain job on Python 3.10 (the oldest supported) and optional job on
-#                 3.13 (the newest)                                  -- a few minutes
+#   (no option)   plain job on the oldest Python of CI's matrix and optional job on the
+#                 newest of its matrix (now 3.10 and 3.13)          -- a few minutes
 #   --quick       plain job on the default python3 only             -- about a minute
-#   --all         the whole CI matrix (plain 3.10 3.11 3.12; optional 3.10 3.13)
+#   --all         the whole CI matrix (now plain 3.10-3.13; optional 3.10 and 3.13)
 #   --fresh       delete and rebuild the virtual environments
 #   --no-optional skip the optional-packages job
 #
@@ -42,21 +42,34 @@
 # version).
 #
 # Environment: FINALG_CI_CACHE=dir for the environments; FINALG_CI_NO_UV=1 to use
-# python -m venv and pip even when uv is installed.  Keep the version lists below in
-# step with .github/workflows/ci.yml.
+# python -m venv and pip even when uv is installed.
+#
+# The Python versions come from the matrices in .github/workflows/ci.yml (jobs `test`
+# and `test-optional-packages`), so this script cannot drift away from CI; the lists
+# below are only used if that file cannot be read.  By default the plain job runs on
+# the oldest version of its matrix and the optional job on the newest of its own.
 
 set -uo pipefail
 export PIP_DISABLE_PIP_VERSION_CHECK=1      # No "a new release of pip is available" notices
 
-PLAIN_DEFAULT=(3.10)
-OPTIONAL_DEFAULT=(3.13)
-PLAIN_ALL=(3.10 3.11 3.12)
+PLAIN_ALL=(3.10 3.11 3.12 3.13)       # Fallbacks, used only if ci.yml cannot be read
 OPTIONAL_ALL=(3.10 3.13)
 OPTIONAL_PACKAGES=("git+https://github.com/alreich/gaussian-integers"
                    "git+https://github.com/alreich/hyper_rationals")
 OPTIONAL_TESTS=(tests/test_poly.py tests/test_poly_text.py tests/test_poly_rings.py)
 
-plain=("${PLAIN_DEFAULT[@]}"); optional=("${OPTIONAL_DEFAULT[@]}")
+repo=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "run this inside the finalg repository" >&2; exit 2; }
+
+matrix() {                 # matrix <job>: the python-version list of that job in ci.yml
+  awk -v job="$1:" '
+    /^  [A-Za-z0-9_-]+:/ { current = $1 }
+    current == job && /python-version: *\[/ { sub(/.*\[/, ""); sub(/\].*/, ""); gsub(/[",]/, " "); print; exit }
+  ' "$repo/.github/workflows/ci.yml" 2>/dev/null
+}
+from_ci=$(matrix test); [ -n "$from_ci" ] && read -r -a PLAIN_ALL <<< "$from_ci"
+from_ci=$(matrix test-optional-packages); [ -n "$from_ci" ] && read -r -a OPTIONAL_ALL <<< "$from_ci"
+plain=("${PLAIN_ALL[0]}")                                  # The oldest
+optional=("${OPTIONAL_ALL[${#OPTIONAL_ALL[@]}-1]}")        # The newest
 quick=0; fresh=0
 for arg in "$@"; do
   case "$arg" in
@@ -69,7 +82,6 @@ for arg in "$@"; do
   esac
 done
 
-repo=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "run this inside the finalg repository" >&2; exit 2; }
 cache=${FINALG_CI_CACHE:-$HOME/.cache/finalg-prepush}
 work=$(mktemp -d "${TMPDIR:-/tmp}/finalg-prepush.XXXXXX")
 trap 'rm -rf "$work"' EXIT

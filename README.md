@@ -29,6 +29,7 @@ of abstract algebra:
 - [What Each Level of the Hierarchy Adds](#what-each-level-of-the-hierarchy-adds)
 - [Rings and Fields](#rings-and-fields)
 - [The Cayley–Dickson Construction](#the-cayley-dickson-construction)
+- [Polynomials](#polynomials)
 - [Modules and Vector Spaces](#modules-and-vector-spaces)
 - [Automatically Generating Algebras](#automatically-generating-algebras)
 - [Constructing Groups from Smaller Groups](#constructing-groups-from-smaller-groups)
@@ -565,6 +566,45 @@ print(type(cda).__name__, cda.order)     # ==> Field 9
 print(cda.conj('1:2'), cda.norm('1:2'))  # ==> 1:1  2:0
 ```
 
+## Polynomials
+
+`finalg.poly` provides **univariate polynomials over a ring**: the integers, rationals or floats, **any
+finite ring or field made with finalg**, and, with the optional packages `gint` and `hyprat`, the Gaussian
+integers and rationals, quaternions and other hypercomplex numbers. A polynomial is immutable and formal
+(`x` commutes with the coefficients, which need not commute with each other, so polynomials over matrices
+and quaternions work).
+
+```python
+from finalg import generate_algebra_mod_n
+from finalg.poly import Poly, FinalgRing, galois_field
+
+p = Poly([-6, 1, 1, 1])                     # -6 + x + x^2 + x^3
+print(p, "|", p(2), "|", p.derivative())    # ==> -6 + x + x^2 + x^3 | 8 | 1 + 2*x + 3*x^2
+q, r = divmod(p, Poly([1, 1]))              # p == q*(1 + x) + r
+print(q, "|", r)                            # ==> 1 + x^2 | -7
+
+Z4 = FinalgRing(generate_algebra_mod_n(4))  # coefficients from a finalg ring
+print(Poly([2, 2], ring=Z4) ** 2)           # ==> 0   (zero divisors)
+
+print(Poly([-1, 0, 1]).gcd(Poly([1, 2, 1])), Poly([-6, 11, -6, 1]).roots())  # ==> 1 + x [1, 2, 3]
+GF8 = galois_field(2, 3)                    # a finalg Field with 8 elements
+print(type(GF8).__name__, GF8.elements)     # ==> Field ('0', '1', 'a', '1+a', 'a^2', '1+a^2', 'a+a^2', '1+a+a^2')
+```
+
+Capabilities, by section of the documentation:
+
+- **Arithmetic and evaluation:** `+ - * **`, scalars, `p(r)` and composition, `evaluate(r, coefficients="left"|"right")`,
+  `same_function`, `str`, LaTeX, and parsing (`Poly("-2 - 4*x + x^2")`).
+- **Division:** `divmod`, `//`, `%` when the divisor's leading coefficient is a unit, on either side
+  (`side="left"`) over noncommutative rings; `derivative`, `from_roots`.
+- **Number theory:** `gcd`, `xgcd`, `lcm`, exact `roots` (with multiplicities), `numeric_roots`, `is_irreducible`.
+- **Finite fields:** `quotient_ring` (the ring R[x]/(f) as a finalg `Ring` or `Field`), `galois_field(p, n)`,
+  `find_irreducible`.
+- **Interoperability:** `to_numpy`/`from_numpy` and `to_sympy`/`from_sympy`.
+
+See the chapters *Polynomials* and *Polynomials: NumPy, SymPy, and Optional Packages* in the documentation,
+and the API reference for `finalg.poly`.
+
 ## Modules and Vector Spaces
 
 `Module`/`VectorSpace` (`module.py`, `vector_space.py`) represent a different, "composite" kind
@@ -996,6 +1036,8 @@ src/finalg/
 ├── abstract_matrix.py              # AbstractMatrix
 ├── permutation.py                  # Perm
 ├── sympy_interop.py                # to/from SymPy permutation groups
+├── poly/                           # polynomials over a ring: Poly, ZZ, QQ, RR, FinalgRing,
+│                                   #   galois_field, ... (see Polynomials)
 ├── examples.py                     # Examples (built-in example algebras)
 ├── my_math.py                      # number-theory helpers
 ├── utilities.py                    # general helpers

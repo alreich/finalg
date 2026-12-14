@@ -18,6 +18,19 @@ class Poly:
     function (see same_function).  The variable commutes with the coefficients,
     but the coefficients need not commute with each other.
 
+    **Scalars in arithmetic.**  ``p + c``, ``p - c`` and ``p * c`` accept anything that
+    ``ring.coerce`` accepts.  An int ``n`` times a polynomial is the n-fold sum, which
+    exists even in rings without a multiplicative identity.  Because scalars need not
+    commute with the coefficients, ``c * p`` and ``p * c`` can differ.
+
+    **Division.**  ``divmod(p, d)``, ``p // d`` and ``p % d`` divide with remainder, and
+    need the leading coefficient of ``d`` to be a unit of the ring (so ZZ[x] polynomials
+    can be divided by monic ones, or by ``-x + 3``, but not by ``2*x + 1``).  They give the
+    quotient ``q`` and the remainder ``r`` with ``p == q * d + r`` and ``deg r < deg d``,
+    and they are unique.  Over a noncommutative ring the divisor can also stand on the
+    left of the quotient, ``p == d * q + r``; ``p.divmod(d, side="left")`` gives that
+    division (as Julia's ``d \\ p`` does, while "right", the default, is ``p / d``).
+
     Parameters
     ----------
     coeffs : iterable, mapping or str
@@ -30,23 +43,6 @@ class Poly:
     var : str, optional
         The name of the variable, "x" by default.  When parsing text, the
         default is the variable that the text uses, if it is a single letter.
-
-    Scalars in arithmetic
-    ---------------------
-    p + c, p - c and p * c accept anything that ring.coerce accepts.  An int n
-    times a polynomial is the n-fold sum, which exists even in rings without a
-    multiplicative identity.  Because scalars need not commute with the
-    coefficients, c * p and p * c can differ.
-
-    Division
-    --------
-    divmod(p, d), p // d and p % d divide with remainder, and need the leading
-    coefficient of d to be a unit of the ring (so ZZ[x] polynomials can be divided
-    by monic ones, or by -x + 3, but not by 2*x + 1).  They give the quotient q and the
-    remainder r with p == q * d + r and deg r < deg d, and they are unique.  Over a
-    noncommutative ring the divisor can also stand on the left of the quotient,
-    p == d * q + r; p.divmod(d, side="left") gives that division (as Julia's d \\ p
-    does, while "right", the default, is p / d).
     """
 
     __slots__ = ("_terms", "_ring", "_var")
@@ -385,9 +381,9 @@ class Poly:
     # ---------------- Calculus and roots ----------------
 
     def derivative(self, n: int = 1):
-        """The formal n-th derivative with respect to the variable, sum of
-        i*a_i*x**(i-1) for n = 1.  It needs no division, so it exists over every ring,
-        and it obeys the product rule (p*q)' = p'*q + p*q', because the variable
+        """The formal n-th derivative with respect to the variable, the sum of
+        ``i*a_i*x**(i-1)`` for n = 1.  It needs no division, so it exists over every ring,
+        and it obeys the product rule ``(p*q)' = p'*q + p*q'``, because the variable
         commutes with the coefficients.  Over a ring in which the integer i is
         zero, a power of the variable can have the derivative zero."""
         if not isinstance(n, Integral) or n < 0:

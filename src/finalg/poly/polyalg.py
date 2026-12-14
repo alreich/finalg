@@ -4,15 +4,15 @@ These are the algorithms behind the Poly methods gcd, xgcd, lcm, monic, powmod, 
 numeric_roots and is_irreducible.
 
 Where they work
-    gcd, xgcd, lcm     exact fields: QQ, QI and every finite field (finalg rings that
-                       are fields, including those made by galois_field), and gcd also
-                       over ZZ.  A gcd is monic over a field, and has a positive leading
-                       coefficient over ZZ.  Floating-point coefficients are refused:
-                       the Euclidean algorithm needs exact zero tests.
-    roots              every finite ring (by trying each element), and ZZ and QQ (by the
-                       rational root theorem).
-    numeric_roots      ZZ, QQ, RR, ZI, QI, by NumPy.
-    is_irreducible     finite fields (Rabin's test), QQ and QI (SymPy), and ZZ.
+
+- gcd, xgcd, lcm: exact fields (QQ, QI and every finite field, that is, finalg rings
+  that are fields, including those made by galois_field), and gcd also over ZZ.  A gcd
+  is monic over a field, and has a positive leading coefficient over ZZ.
+  Floating-point coefficients are refused: the Euclidean algorithm needs exact zero tests.
+- roots: every finite ring (by trying each element), and ZZ and QQ (by the rational
+  root theorem).
+- numeric_roots: ZZ, QQ, RR, ZI, QI, by NumPy.
+- is_irreducible: finite fields (Rabin's test), QQ and QI (SymPy), and ZZ.
 """
 
 from fractions import Fraction

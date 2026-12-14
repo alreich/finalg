@@ -15,6 +15,8 @@ User Guide
     40_reg_rep
     50_matrices
     55_cayley_dickson
+    60_polynomials
+    65_poly_interop
     90_resources
 
 API Reference

@@ -72,9 +72,9 @@ file_names_path = alg_dir / example_file_names
 
 if file_names_path.is_file():
     if __name__ != "__main__":
-        print("Finite Algebras:")
-        print(f"  To see a listing of built-in example algebras, run {__name__}.examples.about()")
-        print(f"  To retrieve an example algebra, use {__name__}.examples[INDEX]\n")
+        # print("Finite Algebras:")
+        # print(f"  To see a listing of built-in example algebras, run {__name__}.examples.about()")
+        # print(f"  To retrieve an example algebra, use {__name__}.examples[INDEX]\n")
         examples = Examples(alg_dir, example_file_names)
 else:
     print("\nExamples not found.\n")

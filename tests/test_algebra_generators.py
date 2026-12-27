@@ -153,13 +153,15 @@ class TestGenerateAlgebraModN(TestCase):
     def test_prime_yields_field(self):
         f7 = generate_algebra_mod_n(7)
         self.assertIsInstance(f7, Field)
-        self.assertEqual(f7.name, 'F7')
+        # self.assertEqual(f7.name, 'F7')
+        self.assertEqual(f7.name, 'Z7')
 
     def test_composite_yields_ring(self):
         r8 = generate_algebra_mod_n(8)
         self.assertIsInstance(r8, Ring)
         self.assertNotIsInstance(r8, Field)
-        self.assertEqual(r8.name, 'R8')
+        # self.assertEqual(r8.name, 'R8')
+        self.assertEqual(r8.name, 'Z8')
 
     def test_operations(self):
         r8 = generate_algebra_mod_n(8)

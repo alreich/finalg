@@ -428,7 +428,7 @@ def test_polynomials_over_a_made_field():
 def test_quotient_ring_generator_and_names():
     z2 = _zp(2)
     ring = quotient_ring(Poly([1, 1, 1], ring=z2), generator="t")
-    assert ring.elements == ("0", "1", "t", "1+t") and ring.name == "F2[x]/(1+x+x^2)"
+    assert ring.elements == ("0", "1", "t", "1+t") and ring.name == "Z2[x]/(1+x+x^2)"
     assert Poly([1, 1, 1], ring=z2).quotient_ring().elements == ("0", "1", "a", "1+a")
     with pytest.raises(ValueError):
         quotient_ring(Poly([1, 1, 1], ring=z2), generator="1")               # an element's name

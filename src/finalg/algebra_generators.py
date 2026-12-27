@@ -175,10 +175,12 @@ def generate_algebra_mod_n(n: int, elem_name: str ='', name: (str | None) =None,
 
     if name:
         nm = name
-    elif prime:
-        nm = "F" + str(n)
     else:
-        nm = "R" + str(n)
+        nm = "Z" + str(n)
+    # elif prime:
+    #     nm = "F" + str(n)
+    # else:
+    #     nm = "R" + str(n)
 
     if description:
         desc = description

@@ -353,7 +353,8 @@ def test_repr():
     assert repr(Poly([1, 2], var="y")) == "Poly([1, 2], var='y')"
     assert repr(Poly()) == "Poly([])"
     assert repr(Poly({0: 1, 30: -5})) == "Poly({0: 1, 30: -5})"
-    assert repr(Poly(["1", "2"], ring=Z4)) == "Poly(['1', '2'], ring=FinalgRing(<R4>))"
+    # assert repr(Poly(["1", "2"], ring=Z4)) == "Poly(['1', '2'], ring=FinalgRing(<R4>))"
+    assert repr(Poly(["1", "2"], ring=Z4)) == "Poly(['1', '2'], ring=FinalgRing(<Z4>))"
 
 
 def test_integer_repr_round_trip():

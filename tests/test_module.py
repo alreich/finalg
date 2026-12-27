@@ -54,7 +54,8 @@ class TestNDimensionalModule(TestCase):
     def test_repr(self):
         r = repr(self.m3)
         self.assertIn('NDimensionalModule', r)
-        self.assertIn('Scalars:R4', r)
+        # self.assertIn('Scalars:R4', r)
+        self.assertIn('Scalars:Z4', r)
 
     def test_about_smoke(self):
         buf = io.StringIO()

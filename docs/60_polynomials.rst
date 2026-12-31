@@ -1382,8 +1382,8 @@ order, so there is a default limit of 256 elements (``max_order``).
 The Galois Field :math:`\text{GF}(2^3)`
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Because :math:`8` is not a prime number, you cannot construct
-:math:`\text{GF}(2^3)` using ordinary integer arithmetic modulo 8.
+Because :math:`8` is not a prime number, :math:`\text{GF}(2^3)` cannot
+be constructed using ordinary integer arithmetic modulo 8.
 
 Instead, :math:`\text{GF}(2^3)` is built as a *quotient ring* of
 polynomials over :math:`\mathbb{F}_{2}`
@@ -1393,8 +1393,10 @@ is an irreducible polynomial of degree :math:`3` over
 :math:`\mathbb{F}_{2}`.
 
 Over :math:`\mathbb{F}_{2}`, there are exactly two irreducible
-polynomials of degree 3: \* :math:`p(x) = x^3 + x + 1` \*
-:math:`p(x) = x^3 + x^2 + 1`
+polynomials of degree 3:
+
+- :math:`p(x) = x^3 + x + 1`
+- :math:`p(x) = x^3 + x^2 + 1`
 
 Both produce isomorphic fields.
 

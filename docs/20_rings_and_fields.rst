@@ -1083,6 +1083,12 @@ of specified size:
   - If n is prime, then this will be a Field, otherwise it will be a
     Ring
 
+- ``galois_field``: ``galois_field(p, n)`` produces
+  :math:`\text{GF}(p^n)`, the unique field with :math:`p^n` elements,
+  where :math:`p` is a prime number. For examples, see the sub-section
+  titled *“Irreducible Polynomials and Finite Fields”* in the
+  *Polynomials* section.
+
 Direct Products
 ---------------
 

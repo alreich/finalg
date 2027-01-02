@@ -107,12 +107,12 @@ def from_sympy_permutation_group(sympy_group, name=None, description=None, verif
 
     Returns
     -------
-    (finalg_group, elem_dict)
-        finalg_group : the resulting finalg Group.
-        elem_dict : dict mapping each finalg element name (str, in cycle
-            notation) to the corresponding sympy Permutation (aligned to the
-            group's degree), in case the caller wants to work with the
-            original SymPy objects.
+    finalg_group : finalg.group.Group
+        The resulting finalg Group.
+    elem_dict : dict
+        Maps each finalg element name (str, in cycle notation) to the corresponding sympy
+        Permutation (aligned to the group's degree), in case the caller wants to work with
+        the original SymPy objects.
 
     Raises
     ------
@@ -223,11 +223,11 @@ def to_sympy_permutation_group(finalg_group, verify_order=True):
 
     Returns
     -------
-    (sympy_group, elem_dict)
-        sympy_group : the resulting sympy.combinatorics.PermutationGroup.
-        elem_dict : dict mapping each of finalg_group's element names to its
-            corresponding sympy Permutation (i.e. the full regular representation,
-            not just the generators).
+    sympy_group : sympy.combinatorics.PermutationGroup
+        The resulting SymPy group.
+    elem_dict : dict
+        Maps each of finalg_group's element names to its corresponding sympy Permutation
+        (i.e. the full regular representation, not just the generators).
 
     Raises
     ------

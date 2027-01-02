@@ -298,6 +298,7 @@ def generate_dicyclic_group(n: int, verbose: bool =False):
     For n = 2, the result is the quaternion group Q8.
 
     Like 'generate_dihedral_group', three items are returned:
+
     (1) the generated group, named f"Dic{n}",
     (2) a dictionary of element names (keys) to pairs (k, j), meaning a^k x^j (values), and
     (3) an iteration counter, which is always 1, because the Cayley table is computed directly

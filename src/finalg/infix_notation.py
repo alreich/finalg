@@ -2,13 +2,16 @@
 class InfixNotation:
     """Creates a context manager for doing finite algebra calculations using infix notation.
 
-    EXAMPLE:
+    The values of the element map support infix operators. A group's single operation is
+    written with ``+``.
 
-    s3 = generate_symmetric_group(3)
-    with InfixNotation(s3) as f:
-        print(f['(2, 1, 3)'] + f['(3, 2, 1)'])
+    Example::
 
-    ==> (3, 1, 2)
+        s3 = generate_symmetric_group(3)
+        with InfixNotation(s3) as f:
+            print(f['(0)(1 2)'] + f['(0 1 2)'])
+
+    which prints ``(0 2)``.
 
     """
 

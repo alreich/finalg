@@ -278,6 +278,12 @@ class CayleyTable:
             return False
 
     def inverse_lookup_dict(self, identity, elements=None):
+        """Return a dictionary that maps each element to its inverse.
+
+        identity is the table index of the identity element. The keys and values of the
+        dictionary are table indices, or, if a sequence of element names is given as
+        elements, the corresponding names.
+        """
         if elements is None:
             elements = range(len(self._table))
         row_indices, col_indices = np.where(self._table == identity)

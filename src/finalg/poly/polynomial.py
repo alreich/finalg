@@ -130,10 +130,12 @@ class Poly:
 
     @property
     def ring(self) -> CoefficientRing:
+        """The ring that the coefficients belong to."""
         return self._ring
 
     @property
     def var(self) -> str:
+        """The name of the variable."""
         return self._var
 
     @property
@@ -163,9 +165,11 @@ class Poly:
         return [self[d] for d in range(self.degree + 1)]
 
     def is_zero(self) -> bool:
+        """Return True if this is the zero polynomial."""
         return not self._terms
 
     def is_constant(self) -> bool:
+        """Return True if the degree is 0 or less, which includes the zero polynomial."""
         return self.degree <= 0
 
     def __bool__(self):

@@ -8,7 +8,7 @@ then conjugation by t is an automorphism alpha of N, and c = t^p lies in N, with
 
     alpha(c) = c    and    alpha^p = conjugation by c.
 
-Conversely, every pair (alpha, c) that satisfies those two conditions defines a group of order p * |N|,
+Conversely, every pair (alpha, c) that satisfies those two conditions defines a group of order ``p * |N|``,
 whose elements are x t^i (x in N, 0 <= i < p), with the product
 
     (x t^i)(y t^j) = x alpha^i(y) t^(i+j),    where t^p = c.

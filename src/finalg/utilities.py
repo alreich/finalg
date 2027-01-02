@@ -52,6 +52,7 @@ def yes_or_no(true_or_false):
 
 
 def is_power_of_two(n):
+    """Return True if the integer n is a positive power of two (1, 2, 4, 8, ...)."""
     return n > 0 and (n & (n - 1)) == 0
 
 
@@ -137,7 +138,8 @@ def compress_runs(s: str) -> str:
     """
     Replace every run of n identical characters with char^n (n > 1),
     or leave it as a single character when n == 1.
-    For example:
+    For example::
+
         'ffrrrf' -> 'f^2r^3f'
         'aaabbc' -> 'a^3b^2c'
     """

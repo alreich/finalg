@@ -154,6 +154,7 @@ class HyRing(_HyprationalRing):
 
     @property
     def rank(self) -> int:
+        """The number of Cayley-Dickson doubling levels, 1 or 2."""
         return self._rank
 
     @property

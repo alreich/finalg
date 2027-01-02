@@ -80,12 +80,16 @@ def partition_into_isomorphic_lists(algebras):
     Groups a list of Algebra instances into equivalence classes based on isomorphism,
     and sorts the resulting classes by their Algebra order from smallest to largest.
 
-    Parameters:
-    algebras (list): A list of Algebra class instances.
+    Parameters
+    ----------
+    algebras : list
+        A list of algebra instances.
 
-    Returns:
-    list: A list of lists, where each inner list represents an equivalence class,
-          sorted ascending by the 'order' property of the algebras.
+    Returns
+    -------
+    list of list
+        Each inner list is an isomorphism class, and the classes are sorted in ascending
+        order of the ``order`` of their algebras.
     """
     classes = []
 

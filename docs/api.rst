@@ -45,6 +45,7 @@ Supporting structures
 
 .. automodule:: finalg.cayley_table
    :members:
+   :undoc-members:
 
 .. automodule:: finalg.finite_operator
    :members:
@@ -56,6 +57,68 @@ Supporting structures
    :members:
 
 .. automodule:: finalg.abstract_matrix
+   :members:
+
+Polynomials
+-----------
+
+.. automodule:: finalg.poly
+
+The ring instances below are importable from ``finalg.poly``.
+
+.. py:currentmodule:: finalg.poly
+
+.. py:data:: ZZ
+
+   The integers (an :class:`~finalg.poly.rings.IntegerRing`).
+
+.. py:data:: QQ
+
+   The rationals (a :class:`~finalg.poly.rings.RationalRing`).
+
+.. py:data:: RR
+
+   Floating-point numbers (a :class:`~finalg.poly.rings.FloatRing`).
+
+.. py:data:: ZI
+
+   The Gaussian integers (a :class:`~finalg.poly.gint_rings.ZiRing`; requires gint).
+
+.. py:data:: QI
+
+   The Gaussian rationals (a :class:`~finalg.poly.gint_rings.QiRing`; requires gint).
+
+.. py:data:: HU
+
+   The Hurwitz integers (a :class:`~finalg.poly.hyprat_rings.HuRing`; requires hyprat).
+
+.. automodule:: finalg.poly.polynomial
+   :members:
+   :undoc-members:
+
+.. automodule:: finalg.poly.rings
+   :members:
+
+.. automodule:: finalg.poly.text
+   :members:
+
+.. automodule:: finalg.poly.finalg_ring
+   :members:
+
+.. automodule:: finalg.poly.gint_rings
+   :members:
+
+.. automodule:: finalg.poly.hyprat_rings
+   :members:
+   :undoc-members:
+
+.. automodule:: finalg.poly.convert
+   :members:
+
+.. automodule:: finalg.poly.polyalg
+   :members:
+
+.. automodule:: finalg.poly.quotient
    :members:
 
 Construction & utilities
@@ -73,33 +136,6 @@ Construction & utilities
 .. automodule:: finalg.group_catalog
    :members:
 
-.. automodule:: finalg.poly.polynomial
-   :members:
-
-.. automodule:: finalg.poly.rings
-   :members:
-
-.. automodule:: finalg.poly.text
-   :members:
-
-.. automodule:: finalg.poly.finalg_ring
-   :members:
-
-.. automodule:: finalg.poly.gint_rings
-   :members:
-
-.. automodule:: finalg.poly.hyprat_rings
-   :members:
-
-.. automodule:: finalg.poly.convert
-   :members:
-
-.. automodule:: finalg.poly.polyalg
-   :members:
-
-.. automodule:: finalg.poly.quotient
-   :members:
-
 .. automodule:: finalg.sympy_interop
    :members:
 
@@ -114,6 +150,7 @@ Construction & utilities
 
 .. automodule:: finalg.utilities
    :members:
+   :undoc-members:
 
 .. automodule:: finalg.my_math
    :members:

@@ -5,3 +5,4 @@ sympy
 sphinx
 sphinx_rtd_theme
 readthedocs-sphinx-search
+ipython_pygments_lexers  # the 'ipython3' highlighter used in the .rst pages

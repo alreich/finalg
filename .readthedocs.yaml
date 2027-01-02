@@ -20,3 +20,6 @@ sphinx:
 python:
   install:
     - requirements: docs/requirements.txt
+    # Install finalg and its runtime dependencies so autodoc can import it
+    - method: pip
+      path: .
